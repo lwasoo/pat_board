@@ -1,3 +1,12 @@
 .tools,#crumb,.file-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .tools{margin:16px 0}.tools input{flex:1;min-width:150px}#crumb button,.file-row a,.file-row button:first-child{border:0;color:var(--blue);padding:4px;background:transparent}
 .file-row{padding:12px 0;border-top:1px solid var(--line)}.file-row .entry{flex:1;text-align:left;justify-content:flex-start;overflow-wrap:anywhere}.file-row small{color:var(--muted)}#message{color:#815512}
+
+.explorer{display:grid;grid-template-columns:minmax(220px,30%) minmax(0,1fr);gap:14px;align-items:start}
+.folders{max-height:72vh;overflow:auto;padding:14px}.folders ul{list-style:none;margin:0;padding-left:16px;border-left:1px solid var(--line)}.folders #tree{padding:0;border:0;margin-top:8px}
+.folders li>div{display:flex;align-items:center}.folders button{border:0;background:transparent}.folders .disclosure{padding:5px;min-width:26px}.folders .folder-name{white-space:nowrap;justify-content:flex-start;padding:5px 8px}.folders [aria-current]{background:#e9efff;color:var(--blue);font-weight:600}
+.file-content{min-width:0}.tools [hidden]{display:none}@media(max-width:720px){.explorer{grid-template-columns:1fr}.folders{max-height:32vh}}
+
+.drop-target{outline:2px dashed var(--blue);background:#eef4ff}
+
+.folder-name::before{content:"";width:13px;height:10px;flex:none;background:linear-gradient(#e4b457 0 28%,#f3cf88 28%);clip-path:polygon(0 0,38% 0,47% 20%,100% 20%,100% 100%,0 100%);border-radius:1px}

@@ -26,7 +26,8 @@ def main():
             page = browser.new_page(viewport={'width': 1500, 'height': 1000})
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
-            page.on('dialog', lambda dialog: dialog.accept())
+            folder_names = iter(['审查', '第一次通知'])
+            page.on('dialog', lambda dialog: dialog.accept(next(folder_names)) if dialog.type=='prompt' else dialog.accept())
             page.goto(harness.base)
             expect(page.locator('h1')).to_have_text('我的专利文献')
             page.locator('#libraryPdf').set_input_files({'name': '阅读测试.pdf', 'mimeType': 'application/pdf', 'buffer': sample_pdf()})
@@ -34,6 +35,31 @@ def main():
             expect(page.locator('#leftPane .claim')).to_have_count(3)
             expect(page.locator('[data-tab="fees"]')).to_have_count(0)
             assert 'library=1' in page.url
+            page.goto(harness.base+'/files.html')
+            expect(page.locator('#title')).to_have_text('全部专利文件')
+            expect(page.locator('#items')).to_contain_text('阅读测试')
+            assert page.request.get(harness.base+'/api/files?id=null&action=catalog').ok
+            tree=page.locator('#tree')
+            tree.get_by_role('button', name='CN123456789A', exact=True).click()
+            for folder in ['审查','第一次通知']:
+                page.locator('#mkdir').click()
+                expect(tree.locator('[aria-current]')).to_have_text(folder)
+            tree.get_by_role('button',name='审查',exact=True).click()
+            tree.get_by_role('button',name='第一次通知',exact=True).evaluate("""element=>{
+                const transfer=new DataTransfer();
+                transfer.items.add(new File(['notice'],'通知.txt'));
+                element.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+            }""")
+            tree.get_by_role('button',name='第一次通知',exact=True).click()
+            expect(page.locator('#items')).to_contain_text('通知.txt')
+            tree.get_by_role('button', name='折叠 审查').click()
+            expect(tree.get_by_role('button', name='第一次通知', exact=True)).to_have_count(0)
+            tree.get_by_role('button', name='展开 审查').click()
+            expect(tree.locator('[aria-current]')).to_have_text('第一次通知')
+            page.locator('#removeFolder').click()
+            expect(tree.locator('[aria-current]')).to_have_text('CN123456789A')
+            expect(tree.get_by_role('button', name='审查', exact=True)).to_have_count(0)
+            page.locator('#return').click()
             page.locator('#fileLab').click()
             expect(page.locator('#number')).to_contain_text('CN123456789A')
             page.locator('#fee').click()

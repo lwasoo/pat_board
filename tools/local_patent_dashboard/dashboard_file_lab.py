@@ -117,7 +117,13 @@ def handle_files(handler, method):
         origin = handler.headers.get('Origin')
         if method != 'GET' and origin and urllib.parse.urlsplit(origin).netloc != handler.headers.get('Host'):
             raise ValueError('请从本机看板执行文件操作。')
-        record_id = int(query.get('id', 0))
+        catalog_request = method == 'GET' and query.get('action') == 'catalog'
+        record_id = 0
+        if not catalog_request:
+            value = query.get('id', '')
+            if not value.isascii() or not value.isdigit() or len(value) > 18 or int(value) < 1:
+                raise ValueError('请选择专利目录。')
+            record_id = int(value)
         library = query.get('scope') == 'library'
         relative = query.get('path', '')
         action = query.get('action', '')
@@ -128,7 +134,7 @@ def handle_files(handler, method):
                 upload = files.enter_context(tempfile.TemporaryFile())
                 stage_upload(handler.rfile, int(handler.headers['Content-Length']), upload)
             with docs._LOCK:
-                if method == 'GET' and action == 'catalog':
+                if catalog_request:
                     response = catalog(query.get('q', '').strip())
                 elif method == 'GET' and not action:
                     response = listing(record_id, library, relative, query.get('q', '').strip())
