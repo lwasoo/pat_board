@@ -96,7 +96,7 @@ def main():
             label = {'text': '104', 'source': 'ocr', 'confidence': 95, 'box': [.3, .4, .05, .02]}
             with patch.object(reader.PpubsClient, 'fetch', return_value=numbered) as fetch, patch.object(
                     reader.PpubsClient, 'download_pdf', return_value=numbered_pdf) as download, patch.object(
-                    documents, 'ocr_page', return_value=('', [label])) as ocr:
+                    documents, 'neural_labels', return_value=[label]) as ocr:
                 page.locator('#addNumber').click()
                 page.locator('#newNumber').fill(NUMBER)
                 page.locator('#createItem').click()
@@ -114,7 +114,7 @@ def main():
                 page.locator('#leftPane [data-reference="104"]').last.click()
                 expect(page.locator('#rightPane .number-box')).to_have_count(1, timeout=10000)
                 ocr_calls = ocr.call_count
-                assert ocr_calls == 2, ocr_calls
+                assert ocr_calls == 1, ocr_calls
                 page.reload()
                 page.locator('#leftPane [data-reference="104"]').last.click()
                 expect(page.locator('#rightPane .number-box')).to_have_count(1)

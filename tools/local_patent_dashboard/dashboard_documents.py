@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
+from dashboard_drawing_model import neural_labels
 import dashboard_config as settings
 from dashboard_database import connect
 from dashboard_patent_text import (
@@ -341,14 +342,6 @@ def ocr_page(pixmap, psm=3, digits=False, language=None):
     return text, rows
 
 
-def page_section(text, previous):
-    return classify_page(text, previous)
-
-
-def extract_references(claims, description):
-    return part_references(claims, description)
-
-
 def link_references(references, pages):
     for reference in references:
         matches = []
@@ -450,10 +443,10 @@ def index_downloaded_drawings(path, result):
             result["pages"] = pages
         else:
             try:
-                candidates = [p for p in result["pages"] if p["checkHeader"] or
-                              (task == "labels" and p["section"] == "drawings" and not p.get("labelsChecked"))]
+                candidates = [p for p in result["pages"] if p.get("checkHeader") or
+                              (task == "labels" and p["section"] == "drawings" and not p.get("visionChecked"))]
                 for i, entry in enumerate(candidates):
-                    if entry["checkHeader"]:
+                    if entry.get("checkHeader"):
                         page = pdf[entry["number"] - 1]
                         header = page.rect * engine.Matrix(1, .23)
                         scale = min(2.5, 2400 / max(header.width, header.height))
@@ -462,17 +455,25 @@ def index_downloaded_drawings(path, result):
                         if is_drawing_sheet(text):
                             entry.update(section="drawings", labels=native_labels(page), figureRegions=drawing_regions(page))
                         entry["checkHeader"] = False
-                    if task == "labels" and entry["section"] == "drawings" and not entry.get("labelsChecked"):
+                    if task == "labels" and entry["section"] == "drawings" and not entry.get("visionChecked"):
                         page = pdf[entry["number"] - 1]
-                        add_ocr_labels(render_for_ocr(page), entry["labels"])
-                        entry["labelsChecked"] = True
+                        try:
+                            detected = neural_labels(render_for_ocr(page))
+                        except Exception as exc:
+                            raise ValueError(f"PP-OCRv4 图号识别失败，请检查模型和运行库。{exc}") from exc
+                        for label in detected:
+                            if not any(old["text"] == label["text"] and
+                                       abs(old["box"][0]-label["box"][0]) < .015 and
+                                       abs(old["box"][1]-label["box"][1]) < .01 for old in entry["labels"]):
+                                entry["labels"].append(label)
+                        entry["visionChecked"] = True
                     result.update(status="processing", progress=round(100 * (i + 1) / len(candidates)))
                     with _LOCK:
                         save_analysis(path, result)
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 result["drawingError"] = f"附图 OCR 未完成：{exc}"
     link_references(result["references"], result["pages"])
-    result.update(status="ready", progress=100, message=result.get("drawingError") or "原 PDF 已就绪，正文使用电子全文。")
+    result.update(status="ready", progress=100, message=result.get("drawingError") or ("原 PDF 已就绪，正文使用电子全文。" if result.get("mode") == "drawings" else "附图编号识别完成。"))
 
 
 def request_drawing_ocr(patent_id, library, version, task):
@@ -486,13 +487,13 @@ def request_drawing_ocr(patent_id, library, version, task):
         if version != path.parent.name:
             raise ValueError("PDF 已更新，请刷新。")
         result = read_analysis(path)
-        if result.get("mode") != "drawings":
+        if result.get("mode") != "drawings" and (task != "labels" or result.get("status") != "ready" and str(path) not in _ACTIVE):
             raise ValueError("当前 PDF 使用完整识别。")
         if str(path) not in _ACTIVE:
             if len(_ACTIVE) >= 4:
                 raise ValueError("识别队列已满，请稍后再试。")
-            pending = any(p["checkHeader"] or (task == "labels" and p["section"] == "drawings"
-                          and not p.get("labelsChecked")) for p in result["pages"])
+            pending = any(p.get("checkHeader") or (task == "labels" and p["section"] == "drawings"
+                          and not p.get("visionChecked")) for p in result["pages"])
             if pending:
                 result.update(status="queued", progress=0, drawingTask=task,
                               message="正在定位扫描附图页" if task == "sheets" else "正在识别附图编号")
@@ -505,7 +506,7 @@ def extract_document(path):
     result = {"status": "processing", "progress": 0, "pages": [], "claims": [], "references": [], "warnings": [], "parserVersion": PARSER_VERSION}
     try:
         initial = read_analysis(path)
-        if initial.get("mode") == "drawings":
+        if initial.get("mode") == "drawings" or initial.get("drawingTask") == "labels":
             result = initial
             index_downloaded_drawings(path, result)
             return
@@ -530,7 +531,7 @@ def extract_document(path):
                 uncertain = []
                 pix = None
                 native_body = len(re.findall(r"[\u3400-\u9fff]", text)) >= 8
-                if len(re.sub(r"\s", "", raw)) < 60 and not native_body and page_section(raw, None) != "drawings":
+                if len(re.sub(r"\s", "", raw)) < 60 and not native_body and classify_page(raw, None) != "drawings":
                     if not ocr_enabled:
                         record_missing_ocr(result, index+1)
                     else:
@@ -602,7 +603,7 @@ def extract_document(path):
             result["metadata"]["classification"] = refined_classification
         result["description"] = "\n\n".join(sections["description"])
         result["claims"] = parse_claims("\n".join(sections["claims"]))
-        result["references"] = link_references(extract_references(result["claims"], result["description"]), result["pages"])
+        result["references"] = link_references(part_references(result["claims"], result["description"]), result["pages"])
         result["quality"], count_warnings = check_declared_counts("\n".join(sections["basic"]), section_pages, len(result["claims"]))
         result["expectedClaimCount"] = result["quality"]["expectedClaimCount"]
         result["warnings"].extend(count_warnings)
@@ -685,7 +686,7 @@ def correct_analysis(patent_id, payload, library=False):
                 raise ValueError("图号标注不正确。")
             page["section"] = "drawings"
             page["labels"].append({"text": number, "box": box, "source": "manual", "confidence": 100})
-        refs = result["references"] if result.get("mode") == "drawings" else extract_references(result["claims"], result.get("description", ""))
+        refs = result["references"] if result.get("mode") == "drawings" else part_references(result["claims"], result.get("description", ""))
         result["references"] = link_references(refs, result["pages"])
         result["reviewed"] = True
         save_analysis(path, result)

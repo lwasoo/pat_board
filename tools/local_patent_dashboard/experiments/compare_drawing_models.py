@@ -4,16 +4,15 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import sys
 import time
 
 import pymupdf
 from PIL import Image, ImageDraw, ImageFont
-from rapidocr_onnxruntime import RapidOCR
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
+from dashboard_drawing_model import drawing_engine, neural_labels
 from dashboard_documents import add_ocr_labels, render_for_ocr
 
 # Manually transcribed from these pages rendered at 1.8x, before inference.
@@ -33,20 +32,6 @@ PAGES = [
         ('131',330,1148), ('131',414,1250), ('131',611,1270), ('131',666,1238),
     ]),
 ]
-
-
-def neural_labels(engine, pix):
-    rows, _ = engine(pix.tobytes('png'), use_cls=False)
-    labels = []
-    for quad, raw, score in rows or []:
-        text = raw.strip(' ()（）.,:;')
-        if not re.fullmatch(r'\d{1,5}[a-zA-Z]?', text):
-            continue
-        xs, ys = zip(*quad)
-        x, y = min(xs)/pix.width, min(ys)/pix.height
-        if .1 < y < .95:
-            labels.append({'text': text, 'box': [x, y, max(xs)/pix.width-x, max(ys)/pix.height-y]})
-    return labels
 
 
 def evaluate(labels, truth, size):
@@ -115,7 +100,7 @@ def suffix_control():
     return pix, truth, image.size
 
 
-def compare_page(engine, folder, key, pix, truth, size):
+def compare_page(folder, key, pix, truth, size):
     results = {}
     for method in ('Tesseract', 'PP-OCRv4'):
         start = time.perf_counter()
@@ -123,7 +108,7 @@ def compare_page(engine, folder, key, pix, truth, size):
             labels = []
             add_ocr_labels(pix, labels)
         else:
-            labels = neural_labels(engine, pix)
+            labels = neural_labels(pix)
         stats = record(folder, key, method, pix, labels, truth, size, time.perf_counter()-start)
         results[method] = stats
         print(key, method, {k:v for k,v in stats.items() if k != 'labels'}, flush=True)
@@ -142,7 +127,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     os.environ['OMP_THREAD_LIMIT'] = '1'
     start = time.perf_counter()
-    engine = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1, use_cls=False)
+    drawing_engine()
     results = {'model_load_seconds': round(time.perf_counter()-start, 2), 'pages': {}}
     if args.pdf:
         with pymupdf.open(args.pdf) as pdf:
@@ -150,15 +135,15 @@ def main():
                 parser.error(f'page must be between 1 and {len(pdf)}')
             pix = render_for_ocr(pdf[args.page-1])
         key = f'{args.pdf.stem}-p{args.page}'
-        results['pages'][key] = compare_page(engine, args.output, key, pix, None, (pix.width, pix.height))
+        results['pages'][key] = compare_page(args.output, key, pix, None, (pix.width, pix.height))
     else:
         for patent, page, size, truth in PAGES:
             with pymupdf.open(args.pdf_dir/f'{patent}.pdf') as pdf:
                 pix = render_for_ocr(pdf[page-1])
             key = f'{patent}-p{page}'
-            results['pages'][key] = compare_page(engine, args.output, key, pix, truth, size)
+            results['pages'][key] = compare_page(args.output, key, pix, truth, size)
         pix, truth, size = suffix_control()
-        results['synthetic_suffix_control'] = compare_page(engine, args.output, 'synthetic-suffix', pix, truth, size)
+        results['synthetic_suffix_control'] = compare_page(args.output, 'synthetic-suffix', pix, truth, size)
     (args.output/'results.json').write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding='utf-8')
 
 

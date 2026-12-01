@@ -13,7 +13,7 @@ import sys
 import tempfile
 import zipfile
 
-from build_windows import REPO, ROOT, copy_models, copy_runtime, find_runtime
+from build_windows import APP_EXE, REPO, ROOT, copy_models, copy_runtime, find_runtime
 
 
 def vendor_dependencies(kit, temporary):
@@ -115,6 +115,8 @@ def build_source_kit(tesseract):
         subprocess.run([str(powershell), '-NoProfile', '-ExecutionPolicy', 'Bypass',
                         '-File', str(kit / 'build.ps1'), '-NoPause'],
                        cwd=kit, env=env, check=True)
+        subprocess.run([str(kit / 'outputs' / '单机版专利看板' / APP_EXE), '--check-drawing-model'],
+                       cwd=kit, env=env, check=True, timeout=120)
         shutil.rmtree(kit / '.offline-build')
         # The artifact delivers source + dependencies. Compilation above only
         # verifies that a recipient can build it on a clean computer.

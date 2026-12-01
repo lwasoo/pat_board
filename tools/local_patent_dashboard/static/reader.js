@@ -106,7 +106,7 @@ function renderClaims(side) {
   const list=claims.filter(c=>filter==='all' || c.kind===filter).map(c=>`<article class="claim ${c.kind}"><div class="claim-head"><strong>权利要求 ${c.number}</strong><span class="pill">${c.kind==='canceled'?'已取消':c.kind==='independent'?'独立权利要求':'从属权利要求'}</span>${c.dependencies?.length?`<span class="muted">引用 ${c.dependencies.join('、')}</span>`:''}</div><div class="claim-body">${claimHTML(c.text)}</div></article>`).join('');
   const refs=analysis().references || [];
   const pdf=state.document?.analysis;
-  const unresolved=pdf?.mode==='drawings' && pdf.pages?.some(p=>p.section==='drawings' && !p.labelsChecked)
+  const unresolved=pdf?.pages?.some(p=>p.section==='drawings' && !p.visionChecked)
     ? '点击定位' : '待核对';
   return controls+(list || empty('未识别出权利要求','请对照原 PDF，使用顶部校对入口补充。'))+
     card('部件与附图编号',`<p class="muted">点击部件编号在另一栏查看候选位置。OCR 和编号匹配需对照原图核对。</p><div class="refs-list">${refs.map(r=>`<button data-reference="${esc(r.number)}">${esc(r.name)} <b>${esc(r.number)}</b><span class="ref-state">${r.matches.length?'候选 '+r.matches.length:unresolved}</span></button>`).join('') || '<p class="muted">尚未识别出带编号的部件。</p>'}</div>`);
@@ -222,10 +222,10 @@ function renderPane(side) {
 }
 async function prepareDrawings(retry = false) {
   const pdf = state.document?.analysis;
-  if (pdf?.mode !== 'drawings' || pdf.status !== 'ready' || state.requestingDrawings || (pdf.drawingError && !retry)) return;
+  if (pdf?.status !== 'ready' || state.requestingDrawings || (pdf.drawingError && !retry)) return;
   const reference = (analysis().references || []).find(r => r.number === state.selected);
   const locateLabels = (reference && !reference.matches.length) || (retry && !pdf.pages.some(p => p.checkHeader));
-  const pending = pdf.pages.some(p => p.checkHeader || (locateLabels && p.section === 'drawings' && !p.labelsChecked));
+  const pending = pdf.pages.some(p => p.checkHeader || (locateLabels && p.section === 'drawings' && !p.visionChecked));
   if (!pending) return;
   state.requestingDrawings = true;
   try {

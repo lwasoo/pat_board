@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 import os
 from pathlib import Path
 
@@ -9,11 +10,11 @@ model_datas = [(str(ocr_models), "ocr/tessdata")] if ocr_models.is_dir() and os.
 a = Analysis(
     [str(root / "local_dashboard.py")],
     pathex=[str(root)],
-    binaries=[],
+    binaries=collect_dynamic_libs('onnxruntime'),
     datas=[
         (str(root / "static"), "static"),
         (str(root / "third_party"), "third_party"),
-    ] + model_datas,
+    ] + model_datas + collect_data_files('rapidocr_onnxruntime'),
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

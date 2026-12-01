@@ -341,6 +341,14 @@ def existing_server(url: str) -> bool:
 
 
 def main() -> None:
+    if "--check-drawing-model" in sys.argv:
+        import pymupdf
+        from dashboard_drawing_model import neural_labels
+        with pymupdf.open() as sample:
+            page = sample.new_page(width=320, height=160)
+            page.insert_text((120, 80), '116B', fontsize=24)
+            labels = neural_labels(page.get_pixmap(matrix=pymupdf.Matrix(2, 2)))
+        raise SystemExit(0 if any(label['text'] == '116B' for label in labels) else 1)
     if "--check-runtime" in sys.argv:
         ready = capabilities()
         raise SystemExit(0 if ready["pdf"] and ready["ocr"] else 1)

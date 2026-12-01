@@ -18,7 +18,7 @@
 
 ## 复现与试用
 
-实验依赖装在独立 Python 环境中。使用 Python 3.12、PyMuPDF、Tesseract 英文模型、Pillow 10.1+、rapidocr-onnxruntime==1.4.4。本次使用 ONNX Runtime 1.32.0。模型随 RapidOCR wheel 提供，推理从本机读取 PDF。正式版离线构建依赖不包含本实验包。
+实验依赖装在独立 Python 环境中。使用 Python 3.12、PyMuPDF、Tesseract 英文模型、Pillow 10.1+、rapidocr-onnxruntime==1.4.4。本次使用 ONNX Runtime 1.32.0。模型随 RapidOCR wheel 提供，推理从本机读取 PDF。正式版按需调用同一模型并缓存候选框，扫描正文继续使用 Tesseract。
 
 在 tools/local_patent_dashboard 目录运行以下命令。回归样本放置方式见 tests/fixtures/patents/README.md。
 

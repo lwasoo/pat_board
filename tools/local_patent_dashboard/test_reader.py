@@ -205,11 +205,13 @@ class ReaderTests(unittest.TestCase):
             for call in ocr.call_args_list:
                 self.assertLess(call.args[0].height, call.args[0].width)
             label = {'text': '104', 'source': 'ocr', 'box': [.3, .4, .1, .1], 'confidence': 92}
-            ocr.side_effect = [('', [label]), ('', [])]
-            run('labels')
+            with patch.object(documents, 'neural_labels', return_value=[label]) as vision:
+                run('labels')
+                run('labels')
+                vision.assert_called_once()
             self.assertEqual(analysis()['references'][0]['matches'][0]['page'], 4)
             run('labels')
-            self.assertEqual(ocr.call_count, 5)
+            self.assertEqual(ocr.call_count, 3)
             with self.assertRaises(urllib.error.HTTPError):
                 self.request(f'/api/reader/document/drawing-ocr?id={item_id}', 'POST',
                              {'version': 'old-file', 'task': 'labels'})
