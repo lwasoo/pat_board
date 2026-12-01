@@ -214,6 +214,18 @@ class ReaderTests(unittest.TestCase):
                 self.request(f'/api/reader/document/drawing-ocr?id={item_id}', 'POST',
                              {'version': 'old-file', 'task': 'labels'})
 
+    def test_cached_reference_index_preserves_suffix_and_filters_angles(self):
+        item_id = reader.create_item({'publicationNumber': NUMBER})['id']
+        text = ppubs.convert_document(RAW, NUMBER)
+        text.pop('referenceVersion')
+        text['description'] = ('ninety (90) and one hundred eighty (180) degrees. '
+                               'A middle member 116B and an outer leg 118A. A coil 104.')
+        text['references'] = [{'name': 'ninety', 'number': '90', 'matches': []}]
+        reader._save_cache(f'library:{item_id}', {'status': 'ready', 'data': text})
+        recovered = self.request(f'/api/reader/fulltext?id={item_id}')['data']
+        self.assertEqual([r['number'] for r in recovered['references']], ['116B', '118A', '104'])
+        self.assertEqual(reader._read_cache(f'library:{item_id}')['data'], recovered)
+
     def test_open_cached_text_only_downloads_missing_pdf_once(self):
         item_id = reader.create_item({'publicationNumber': NUMBER})['id']
         text = ppubs.convert_document(RAW, NUMBER)

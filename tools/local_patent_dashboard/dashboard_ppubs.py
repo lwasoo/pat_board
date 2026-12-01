@@ -135,6 +135,16 @@ def publication_ipc(raw):
     return '', 'unavailable'
 
 
+REFERENCE_VERSION = 2
+
+
+def refresh_text_references(data):
+    references = part_references(data['claims'], data['description'])
+    for reference in references:
+        reference['status'] = 'unmatched'
+    data.update(references=references, referenceVersion=REFERENCE_VERSION)
+
+
 def convert_document(raw, requested):
     try:
         actual = publication_number(raw.get('guid', ''))
@@ -156,13 +166,12 @@ def convert_document(raw, requested):
         'owner': _joined(raw.get('assigneeName') or raw.get('applicantName')),
         'inventors': _joined(raw.get('inventorsName')),
     }
-    references = part_references(claims, description)
-    for reference in references:
-        reference['status'] = 'unmatched'
-    return {'status': 'ready', 'metadata': metadata, 'claims': claims, 'description': description,
-            'references': references, 'pages': [], 'warnings': [],
+    data = {'status': 'ready', 'metadata': metadata, 'claims': claims, 'description': description,
+            'pages': [], 'warnings': [],
             'source': {'name': 'USPTO Public Search', 'ipcSource': ipc_source, 'publicationNumber': requested,
                        'url': BASE + '/pubwebapp/', 'fetchedAt': datetime.now(timezone.utc).isoformat()}}
+    refresh_text_references(data)
+    return data
 
 
 class PpubsClient:

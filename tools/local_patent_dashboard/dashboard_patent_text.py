@@ -334,28 +334,36 @@ def extract_metadata(text):
             'classification':classification[:500], 'abstract':normalize_abstract(abstract)[:4000], 'publicationNumber':number}
 
 
+_NUMBER_WORD = r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
+_UNIT_AFTER_NUMBER = re.compile(r"\s*(?:[%°]|(?:degrees?|volts?|kilovolts?|kV|MW|kilowatts?|megawatts?|percent)\b)", re.I)
+_SPELLED_QUANTITY = re.compile(rf"{_NUMBER_WORD}(?:[ -]+(?:and[ -]+)?{_NUMBER_WORD})*", re.I)
+
+
 def part_references(claims, description):
     refs = {}
     text = '\n'.join(c['text'] for c in claims)+'\n'+description
     def add(name, number):
         name = name.strip(' ,.;:，。；：')
+        if _SPELLED_QUANTITY.fullmatch(name):
+            return
         if len(name)>1:
             refs.setdefault(number, {'number':number,'name':name,'matches':[]})
     # Parenthesized component numerals, including the synthetic and CN styles.
     for m in re.finditer(r'([\u3400-\u9fffA-Za-z][\u3400-\u9fffA-Za-z\s-]{0,70})[（(]\s*(\d{1,5}[a-zA-Z]?)\s*[)）]', text):
         name = re.split(r'[，。；：、\n]|包括|具有|所述|其中|以及|和|与|设有|设置有|\b(?:the|a|an|and|of|to)\b', m[1], flags=re.I)[-1]
-        add(name, m[2])
+        if not _UNIT_AFTER_NUMBER.match(text, m.end()):
+            add(name, m[2])
     # Native CN publications often omit parentheses: 第一基板10, 磁性组件200.
-    for m in re.finditer(r'([\u3400-\u9fff]{2,20})(\d{1,5}[a-z]?)', text):
+    for m in re.finditer(r'([\u3400-\u9fff]{2,20})(\d{1,5}[A-Za-z]?)', text):
         name = re.split(r'所述|包括|其中|以及|对应的|设置在|相邻的|参照|和|与|的', m[1])[-1]
         if not name.endswith(('图','要求','段','年','月','日')) and not re.match(r'\s*(?:％|%|度|伏|毫|页)', text[m.end():]):
             add(name, m[2])
     # US descriptions use phrases such as "transformer 104", without brackets.
-    for m in re.finditer(r'\b((?:[A-Za-z][A-Za-z-]*\s+){1,7})(\d{2,4}[a-z]?)\b', text):
+    for m in re.finditer(r'\b((?:[A-Za-z][A-Za-z-]*\s+){1,7})(\d{2,4}[A-Za-z]?)\b', text):
         phrase = re.split(r'\b(?:the|a|an|and|or|of|to|in|from|with|by|as|for|that|each|such)\b', m[1], flags=re.I)[-1].strip()
         if not phrase or re.search(r'\b(?:FIG|FIGS|Figure|claim|claims|page|Sheet|between|above|below|than|about|at|over|under|year)\.?$', phrase, re.I):
             continue
-        if re.match(r'\s*(?:volts?|kilovolts?|kV|MW|kilowatts?|megawatts?|percent|%)\b', text[m.end():], re.I):
+        if _UNIT_AFTER_NUMBER.match(text, m.end()):
             continue
         add(phrase, m[2])
     return list(refs.values())

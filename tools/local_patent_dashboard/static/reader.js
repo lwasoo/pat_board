@@ -16,13 +16,37 @@ async function api(path,options={}) {
   return data;
 }
 function toast(text) { $('toast').textContent=text; $('toast').classList.add('show'); clearTimeout(toast.timer); toast.timer=setTimeout(()=>$('toast').classList.remove('show'),3500); }
+let mergedAnalysis;
 function analysis() {
   const pdf = state.document?.analysis || {};
   if (state.textSource !== 'online' || !state.online?.data) return pdf;
   const text = state.online.data;
+  if (mergedAnalysis?.pdf === pdf && mergedAnalysis.text === text) return mergedAnalysis.value;
   const samePublication = String(pdf.metadata?.publicationNumber || '').replace(/[\s,-]/g, '').toUpperCase() === text.source?.publicationNumber;
-  const references = (text.references || []).map(reference => ({...reference, matches: samePublication ? ((pdf.references || []).find(r => r.number === reference.number)?.matches || []) : []}));
-  return {...pdf, ...text, pages: pdf.pages || [], references};
+  const byNumber = new Map();
+  if (samePublication) {
+    for (const page of pdf.pages || []) {
+      if (page.section !== 'drawings') continue;
+      const labels = page.labels || [];
+      const manual = new Set(labels.filter(label => label.source === 'manual').map(label => label.text));
+      for (const label of labels) {
+        if (label.source !== 'manual' && manual.has(label.text)) continue;
+        if (!byNumber.has(label.text)) byNumber.set(label.text, []);
+        byNumber.get(label.text).push({...label, page:page.number});
+      }
+    }
+  }
+  for (const matches of byNumber.values()) {
+    matches.sort((a,b) => Number(b.source === 'manual') - Number(a.source === 'manual') || a.page-b.page || b.confidence-a.confidence);
+  }
+  // Earlier saved results may contain matches without the underlying page labels.
+  if (samePublication) for (const r of pdf.references || []) {
+    if (!byNumber.has(r.number) && r.matches?.length) byNumber.set(r.number, r.matches);
+  }
+  const references = (text.references || []).map(r => ({...r, matches:byNumber.get(r.number) || []}));
+  const value = {...pdf, ...text, pages:pdf.pages || [], references};
+  mergedAnalysis = {pdf, text, value};
+  return value;
 }
 function docURL(suffix='') { return (library ? '/api/reader/document' : '/api/patents/document')+suffix+'?id='+id+'&v='+encodeURIComponent(state.document?.version || ''); }
 function empty(title,detail='') { return `<div class="empty"><strong>${esc(title)}</strong>${esc(detail)}</div>`; }
@@ -81,8 +105,11 @@ function renderClaims(side) {
   const controls=`<div class="claims-filter">${filters.map(([k,v])=>`<button data-filter="${k}" class="${filter===k?'active':''}">${v}</button>`).join('')}</div>`;
   const list=claims.filter(c=>filter==='all' || c.kind===filter).map(c=>`<article class="claim ${c.kind}"><div class="claim-head"><strong>权利要求 ${c.number}</strong><span class="pill">${c.kind==='canceled'?'已取消':c.kind==='independent'?'独立权利要求':'从属权利要求'}</span>${c.dependencies?.length?`<span class="muted">引用 ${c.dependencies.join('、')}</span>`:''}</div><div class="claim-body">${claimHTML(c.text)}</div></article>`).join('');
   const refs=analysis().references || [];
+  const pdf=state.document?.analysis;
+  const unresolved=pdf?.mode==='drawings' && pdf.pages?.some(p=>p.section==='drawings' && !p.labelsChecked)
+    ? '点击定位' : '待核对';
   return controls+(list || empty('未识别出权利要求','请对照原 PDF，使用顶部校对入口补充。'))+
-    card('部件与附图编号',`<p class="muted">点击部件编号在另一栏查看候选位置。OCR 和编号匹配需对照原图核对。</p><div class="refs-list">${refs.map(r=>`<button data-reference="${esc(r.number)}">${esc(r.name)} <b>${esc(r.number)}</b><span class="ref-state">${r.matches.length?'候选 '+r.matches.length:'待核对'}</span></button>`).join('') || '<p class="muted">尚未识别出带编号的部件。</p>'}</div>`);
+    card('部件与附图编号',`<p class="muted">点击部件编号在另一栏查看候选位置。OCR 和编号匹配需对照原图核对。</p><div class="refs-list">${refs.map(r=>`<button data-reference="${esc(r.number)}">${esc(r.name)} <b>${esc(r.number)}</b><span class="ref-state">${r.matches.length?'候选 '+r.matches.length:unresolved}</span></button>`).join('') || '<p class="muted">尚未识别出带编号的部件。</p>'}</div>`);
 }
 function descriptionBlocks(value, online = false) {
   // Only split numbered markers at a line or sentence boundary. References

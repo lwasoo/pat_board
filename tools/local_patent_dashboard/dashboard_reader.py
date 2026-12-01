@@ -9,7 +9,7 @@ import uuid
 from dashboard_patent_text import repair_canceled_claims
 from dashboard_database import connect, SELECT_SQL
 import dashboard_documents as documents
-from dashboard_ppubs import PpubsClient, PublicationChoices, publication_number
+from dashboard_ppubs import PpubsClient, PublicationChoices, publication_number, refresh_text_references, REFERENCE_VERSION
 
 _LOCK = threading.RLock()
 _WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix='ppubs')
@@ -84,7 +84,9 @@ def fulltext_status(item_id, library):
     key = cache_key(item_id, library)
     with _LOCK:
         cached = _read_cache(key)
-        if cached.get('data') and repair_canceled_claims(cached['data']):
+        data = cached.get('data')
+        if data and (repair_canceled_claims(data) or data.get('referenceVersion', 0) < REFERENCE_VERSION):
+            refresh_text_references(data)
             _save_cache(key, cached)
         if cached['status'] == 'fetching' and key not in _JOBS:
             cached.update(status='failed', error='上次全文获取被中断，可以重新获取。')

@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 from unittest.mock import patch
 
+import pymupdf
 from playwright.sync_api import sync_playwright, expect
 
 import dashboard_reader as reader
@@ -88,10 +89,13 @@ def main():
             expect(page.locator('#rightPane [data-figure]')).to_have_count(1)
             page.get_by_role('link', name='返回文献库').last.click()
             numbered = convert_document({**RAW, 'intlPubClassificationPrimary': ['H01F27/28 20060101 H01F027/28'],
-                                         'descriptionHtml': '<p>[0001] A transformer (104).</p>'}, NUMBER)
+                                         'descriptionHtml': '<p>[0001] A transformer (104). A middle member 116B.</p>'}, NUMBER)
+            with pymupdf.open(stream=sample_pdf()) as fixture:
+                fixture[-1].insert_text((220, 175), '116B', fontsize=18)
+                numbered_pdf = fixture.tobytes()
             label = {'text': '104', 'source': 'ocr', 'confidence': 95, 'box': [.3, .4, .05, .02]}
             with patch.object(reader.PpubsClient, 'fetch', return_value=numbered) as fetch, patch.object(
-                    reader.PpubsClient, 'download_pdf', return_value=sample_pdf()) as download, patch.object(
+                    reader.PpubsClient, 'download_pdf', return_value=numbered_pdf) as download, patch.object(
                     documents, 'ocr_page', return_value=('', [label])) as ocr:
                 page.locator('#addNumber').click()
                 page.locator('#newNumber').fill(NUMBER)
@@ -104,6 +108,8 @@ def main():
                 expect(page.locator('#leftPane')).to_contain_text('IPC 分类号（公开文献）')
                 expect(page.locator('#leftPane')).to_contain_text('H01F 27/28 (2006.01)')
                 page.locator('#leftPane [data-tab="claims"]').click()
+                page.locator('#leftPane [data-reference="116B"]').last.click()
+                expect(page.locator('#rightPane .number-box[title="116B"]')).to_have_count(1)
                 ocr.assert_not_called()
                 page.locator('#leftPane [data-reference="104"]').last.click()
                 expect(page.locator('#rightPane .number-box')).to_have_count(1, timeout=10000)
