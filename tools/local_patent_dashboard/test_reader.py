@@ -42,6 +42,31 @@ class PpubsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ppubs.publication_number('https://example.com/arbitrary')
 
+    def test_publication_ipc_matches_cover_order_and_excludes_search_and_cpc(self):
+        # Reproduce the cover and panel values in the user's screenshot using
+        # the primary/secondary and padded-symbol format from PPUBS responses.
+        number = 'US20200286670A1'
+        raw = {**RAW, 'guid': 'US-20200286670-A1',
+               'ipcCodeFlattened': 'H01F3/14;H01F27/24',
+               'intlPubClassificationPrimary': ['H01F27/28 20060101 H01F027/28'],
+               'intlPubClassificationSecondary': ['H02M3/335 20060101 H02M003/335', 'H01F27/24 20060101 H01F027/24'],
+               'cpcInventiveFlattened': 'H02M3/33576'}
+        text = ppubs.convert_document(raw, number)
+        expected = 'H01F 27/28 (2006.01)\nH02M 3/335 (2006.01)\nH01F 27/24 (2006.01)'
+        self.assertEqual(text['metadata']['classification'], expected)
+        self.assertEqual(text['source']['ipcSource'], 'publication')
+
+    def test_partial_publication_fields_and_older_search_only_records(self):
+        raw = {'intlPubClassificationPrimary': 'E21B44/00 20060101 E21B044/00',
+               'intlPubClassificationGroup': ['20060101 A E21B E21B44/00 F I B US H 20170914',
+                                              '20060101 A G01H G01H9/00 L I B US H 20170914'],
+               'issuedIpcClassificationFull': ['E21B47/022 20060101 E21B047/022']}
+        self.assertEqual(ppubs.publication_ipc(raw), ('E21B 44/00 (2006.01)\nG01H 9/00 (2006.01)\nE21B 47/022 (2006.01)', 'publication'))
+        self.assertEqual(ppubs.publication_ipc({'intlPubClassificationPrimary': [''], 'ipcCodeFlattened': 'H01F3/14;H01F27/24'}),
+                         ('H01F 3/14\nH01F 27/24', 'search'))
+        self.assertEqual(ppubs.publication_ipc({'ipcCodeFlattened': 'unknown', 'cpcInventiveFlattened': 'H01F27/24'}),
+                         ('', 'unavailable'))
+
     def test_description_keeps_html_paragraphs_and_source_numbers(self):
         raw = {**RAW, 'descriptionHtml': '<h3>BACKGROUND</h3><p num="0003">[0003]First line\ncontinued <b>in bold</b>.</p><p num="0004">Second paragraph.</p><script>bad()</script>'}
         text = ppubs.convert_document(raw, NUMBER)['description']

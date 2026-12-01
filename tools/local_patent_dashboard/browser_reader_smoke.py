@@ -57,6 +57,9 @@ def main():
                 expect(page.locator('#onlineStatus')).to_contain_text('已缓存', timeout=10000)
                 expect(page.locator('#leftPane .claim')).to_have_count(2)
                 expect(page.locator('#leftPane .claim.dependent')).to_have_count(1)
+                page.locator('#leftPane [data-tab="basic"]').click()
+                expect(page.locator('#leftPane')).to_contain_text('IPC 分类号（PPUBS 检索字段）')
+                page.locator('#leftPane [data-tab="claims"]').click()
                 expect(page.locator('#rightPane')).to_contain_text('[0002]')
             with patch.object(reader.PpubsClient, 'fetch', side_effect=AssertionError('Cache read must be offline')):
                 page.reload()
@@ -84,7 +87,8 @@ def main():
             expect(page.locator('#leftPane .claim')).to_have_count(2)
             expect(page.locator('#rightPane [data-figure]')).to_have_count(1)
             page.get_by_role('link', name='返回文献库').last.click()
-            numbered = convert_document({**RAW, 'descriptionHtml': '<p>[0001] A transformer (104).</p>'}, NUMBER)
+            numbered = convert_document({**RAW, 'intlPubClassificationPrimary': ['H01F27/28 20060101 H01F027/28'],
+                                         'descriptionHtml': '<p>[0001] A transformer (104).</p>'}, NUMBER)
             label = {'text': '104', 'source': 'ocr', 'confidence': 95, 'box': [.3, .4, .05, .02]}
             with patch.object(reader.PpubsClient, 'fetch', return_value=numbered) as fetch, patch.object(
                     reader.PpubsClient, 'download_pdf', return_value=sample_pdf()) as download, patch.object(
@@ -96,6 +100,10 @@ def main():
                 expect(page.locator('#rightPane [data-figure]')).to_have_count(1, timeout=60000)
                 page.reload()
                 expect(page.locator('#rightPane [data-figure]')).to_have_count(1)
+                page.locator('#leftPane [data-tab="basic"]').click()
+                expect(page.locator('#leftPane')).to_contain_text('IPC 分类号（公开文献）')
+                expect(page.locator('#leftPane')).to_contain_text('H01F 27/28 (2006.01)')
+                page.locator('#leftPane [data-tab="claims"]').click()
                 ocr.assert_not_called()
                 page.locator('#leftPane [data-reference="104"]').last.click()
                 expect(page.locator('#rightPane .number-box')).to_have_count(1, timeout=10000)

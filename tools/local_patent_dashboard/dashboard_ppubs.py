@@ -15,7 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from dashboard_patent_text import normalize_abstract, normalize_classification, parse_claims, part_references
+from dashboard_patent_text import normalize_abstract, parse_claims, part_references
 
 BASE = 'https://ppubs.uspto.gov'
 MAX_RESPONSE = 16 * 1024 * 1024
@@ -104,6 +104,37 @@ def _joined(value):
     return str(value or '')
 
 
+_IPC_SYMBOL = re.compile(r'(?<![A-Z0-9])([A-H]\d{2}[A-Z])\s*(\d{1,4})\s*/\s*(\d{2,6})(?![A-Z0-9])', re.I)
+_IPC_EDITION = re.compile(r'(\d{4})(0[1-9]|1[0-2])\d{2}\b')
+
+
+def publication_ipc(raw):
+    # PPUBS can return both the printable symbol and a zero-padded copy in
+    # one entry. The publication group records carry the edition at the front.
+    published = ('intlPubClassificationPrimary', 'intlPubClassificationSecondary',
+                 'intlPubClassificationGroup', 'issuedIpcClassificationFull')
+    for source, fields in [('publication', published), ('search', ('ipcCodeFlattened',))]:
+        codes = {}
+        for field in fields:
+            values = raw.get(field)
+            for entry in values if isinstance(values, list) else [values]:
+                if not isinstance(entry, str):
+                    continue
+                for row in re.split(r'[;\n]', entry):
+                    group_date = _IPC_EDITION.match(row.strip()) if field == 'intlPubClassificationGroup' else None
+                    for match in _IPC_SYMBOL.finditer(row):
+                        subclass, group, subgroup = match.groups()
+                        code = f'{subclass.upper()} {int(group)}/{subgroup}'
+                        date = group_date or _IPC_EDITION.match(row[match.end():].lstrip())
+                        if date:
+                            codes[code] = f'{code} ({date[1]}.{date[2]})'
+                        else:
+                            codes.setdefault(code, code)
+        if codes:
+            return '\n'.join(codes.values()), source
+    return '', 'unavailable'
+
+
 def convert_document(raw, requested):
     try:
         actual = publication_number(raw.get('guid', ''))
@@ -116,9 +147,10 @@ def convert_document(raw, requested):
     abstract = normalize_abstract(html_text(raw.get('abstractHtml')))
     if not claims or not description:
         raise ValueError('PPUBS 未返回完整权利要求和说明书，已保留原有阅读内容。')
+    classification, ipc_source = publication_ipc(raw)
     metadata = {
         'publicationNumber': requested, 'title': html_text(raw.get('inventionTitle')),
-        'abstract': abstract, 'classification': normalize_classification(_joined(raw.get('ipcCodeFlattened'))),
+        'abstract': abstract, 'classification': classification,
         'applicationNumber': _joined(raw.get('applicationNumber')),
         'applicationDate': _joined(raw.get('applicationFilingDate')),
         'owner': _joined(raw.get('assigneeName') or raw.get('applicantName')),
@@ -129,7 +161,7 @@ def convert_document(raw, requested):
         reference['status'] = 'unmatched'
     return {'status': 'ready', 'metadata': metadata, 'claims': claims, 'description': description,
             'references': references, 'pages': [], 'warnings': [],
-            'source': {'name': 'USPTO Public Search', 'publicationNumber': requested,
+            'source': {'name': 'USPTO Public Search', 'ipcSource': ipc_source, 'publicationNumber': requested,
                        'url': BASE + '/pubwebapp/', 'fetchedAt': datetime.now(timezone.utc).isoformat()}}
 
 

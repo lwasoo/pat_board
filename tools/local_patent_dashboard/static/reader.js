@@ -35,11 +35,16 @@ function requireDocument() {
   return null;
 }
 function card(title,body) { return `<article class="card"><h2>${title}</h2>${body}</article>`; }
-function infoGrid(data,fields) { return `<dl class="info-grid">${fields.map(key=>`<dt>${esc(labels[key] || key)}</dt><dd>${esc(data[key] || '—')}</dd>`).join('')}</dl>`; }
+function infoGrid(data,fields,fieldLabels=labels) { return `<dl class="info-grid">${fields.map(key=>`<dt>${esc(fieldLabels[key] || key)}</dt><dd>${esc(data[key] || '—')}</dd>`).join('')}</dl>`; }
 function renderBasic() {
   const p=state.patent || {}, a=analysis();
+  let fieldLabels = labels;
+  if (state.textSource === 'online') {
+    const ipcLabels = {publication:'IPC 分类号（公开文献）',search:'IPC 分类号（PPUBS 检索字段）',unavailable:'IPC 分类号'};
+    fieldLabels = {...labels, classification:ipcLabels[a.source?.ipcSource] || 'IPC 分类号（旧缓存，可重新获取全文）'};
+  }
   return card('文献信息',infoGrid(p,['title','applicationNumber','publicationNumber','applicationDate','owner','inventors']))+
-    (a.status==='ready'?card(state.textSource === 'online' ? '电子全文信息' : 'PDF 提取信息',`<p class="muted">${state.textSource === 'online' ? '来源：USPTO Public Search · '+esc(a.source?.publicationNumber || '')+' · 获取时间：'+esc(a.source?.fetchedAt || '') : '可对照原 PDF，通过顶部校对入口修改提取内容。'}</p>${infoGrid(a.metadata || {},Object.keys(labels))}`)+
+    (a.status==='ready'?card(state.textSource === 'online' ? '电子全文信息' : 'PDF 提取信息',`<p class="muted">${state.textSource === 'online' ? '来源：USPTO Public Search · '+esc(a.source?.publicationNumber || '')+' · 获取时间：'+esc(a.source?.fetchedAt || '') : '可对照原 PDF，通过顶部校对入口修改提取内容。'}</p>${infoGrid(a.metadata || {},Object.keys(labels),fieldLabels)}`)+
       (a.warnings?.length?card('待核对事项',`<ul class="warning-list">${a.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul>`):''):'')+
     card('文件',state.document?`<p>${esc(state.document.fileName)}</p><p class="muted">${(state.document.size/1024/1024).toFixed(2)} MB · ${a.pageCount || '—'} 页 · ${esc(a.reviewed?'已人工校对':'识别内容待核对')}</p>`:'<p class="muted">还没有上传 PDF。</p>');
 }
