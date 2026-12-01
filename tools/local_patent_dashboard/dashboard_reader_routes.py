@@ -22,6 +22,8 @@ class ReaderRoutes:
                     self.json_response(reader.delete_item(item_id))
                 else:
                     raise ValueError('请求方式或条目编号无效。')
+            elif route.path == '/api/reader/tags' and method == 'PATCH' and item_id > 0:
+                self.json_response(reader.update_tags(item_id, library, self.read_json()))
             elif route.path == '/api/reader/item' and method == 'GET' and item_id > 0:
                 self.json_response({'item': reader.item(item_id, library)})
             elif route.path == '/api/reader/prepare' and method == 'POST' and item_id > 0:

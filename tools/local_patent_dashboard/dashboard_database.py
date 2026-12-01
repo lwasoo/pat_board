@@ -121,7 +121,7 @@ p.family_number AS familyNumber, p.family_name AS familyName,
 p.inventors, p.owner, p.agent_reference AS agentReference, p.claim_count AS claimCount,
 p.independent_claim_count AS independentClaimCount, p.page_count AS pageCount,
 p.cn_draft_status AS cnDraftStatus, p.foreign_draft_status AS foreignDraftStatus,
-p.related_numbers AS relatedNumbers, p.case_notes AS caseNotes, p.source
+p.related_numbers AS relatedNumbers, p.case_notes AS caseNotes, p.tags, p.source
 FROM patents p"""
 
 
@@ -162,8 +162,10 @@ def initialize_database() -> None:
             if name not in columns:
                 conn.execute(f"ALTER TABLE patents ADD COLUMN {name} {definition}")
         for table in ('patents', 'reading_items'):
-            if 'folder_name' not in {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN folder_name TEXT NOT NULL DEFAULT ''")
+            columns = {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}
+            for field in ('folder_name', 'tags'):
+                if field not in columns:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
         fee_columns = {row[1] for row in conn.execute("PRAGMA table_info(fees)")}
         fee_migrations = {
             "fee_region": "TEXT NOT NULL DEFAULT ''",

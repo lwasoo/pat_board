@@ -16,6 +16,32 @@ async function api(path,options={}) {
   if (!r.ok) throw new Error(data.error || '请求失败，请重试');
   return data;
 }
+function showKeywords() {
+  $('keywords').replaceChildren(...(state.patent.tags || '').split('，').filter(Boolean).map(name=>{
+    const chip=document.createElement('span');chip.className='tag';chip.textContent=name;return chip;
+  }));
+  $('editTags').disabled=false;
+}
+$('editTags').onclick=()=>{
+  $('tagsInput').value=state.patent.tags;
+  $('tagsError').textContent='';
+  $('tagsDialog').showModal();
+  $('tagsInput').focus();
+};
+$('tagsForm').onsubmit=async event=>{
+  event.preventDefault();
+  $('saveTags').disabled=true;
+  try {
+    const result=await api('/api/reader/tags?id='+id+'&scope='+scope,{
+      method:'PATCH',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({tags:$('tagsInput').value,previous:state.patent.tags})
+    });
+    state.patent.tags=result.tags;
+    showKeywords();
+    $('tagsDialog').close();
+  } catch(error){$('tagsError').textContent=error.message;}
+  finally{$('saveTags').disabled=false;}
+};
 function toast(text) { $('toast').textContent=text; $('toast').classList.add('show'); clearTimeout(toast.timer); toast.timer=setTimeout(()=>$('toast').classList.remove('show'),3500); }
 let mergedAnalysis;
 function analysis() {
@@ -490,6 +516,7 @@ async function start() {
     $('onlineNumber').value=state.patent.publicationNumber || '';
     if(!state.patent)throw new Error('专利不存在或已删除。');
     $('patentNumber').textContent=state.patent.publicationNumber || state.patent.applicationNumber || '本地文献';$('patentTitle').textContent=state.patent.title;document.title=state.patent.title+' · 专利阅读';
+    showKeywords();
     $('patentTags').innerHTML=[state.patent.countryRegion,state.patent.patentType,state.patent.legalStatus].filter(Boolean).map((v,i)=>`<span class="tag ${i===2?'status':''}">${esc(v || '—')}</span>`).join('');
     await refreshDocument();
     try {

@@ -232,6 +232,7 @@ function filteredPatents() {
           p.agentReference,
           p.relatedNumbers,
           p.caseNotes,
+          p.tags,
         ].some((v) =>
           String(v || "")
             .toLowerCase()
@@ -888,3 +889,5 @@ $("shutdownBtn").onclick = async () => {
   }
 };
 load();
+
+window.addEventListener('pageshow', event => { if (event.persisted) load(); });

@@ -78,7 +78,7 @@ function navigate(item,dir) {
   for(const name of ['fee','mkdir','upload'])byId(name).hidden=!id;
   byId('removeFolder').hidden=!id || !path;
   byId('search').value='';
-  byId('search').placeholder=id?'搜索本目录及子目录':'搜索专利、文件夹或文件名';
+  byId('search').placeholder=id?'搜索本目录及子目录':'搜索专利、标签、文件夹或文件名';
   if(!id){byId('title').textContent='全部专利文件';byId('number').textContent='';byId('crumb').replaceChildren();}
   return Promise.all([drawTree(),id?load():loadCatalog()]);
 }

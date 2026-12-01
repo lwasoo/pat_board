@@ -67,13 +67,13 @@ def catalog(search):
     needle = search.casefold()
     with closing(connect()) as conn:
         for table, docs_table, scope in [('reading_items','reading_documents','library'), ('patents','patent_documents','ledger')]:
-            rows = conn.execute(f"""SELECT p.id,p.title,p.publication_number,p.folder_name,d.file_name
+            rows = conn.execute(f"""SELECT p.id,p.title,p.publication_number,p.folder_name,p.tags,d.file_name
                 FROM {table} p LEFT JOIN {docs_table} d ON p.id=d.patent_id ORDER BY p.id DESC""")
             for row in rows:
                 folder = row['folder_name']
                 label = folder or row['publication_number'] or row['title']
                 record = {'id':row['id'], 'scope':scope, 'title':row['title'], 'number':label}
-                if not search or any(needle in (value or '').casefold() for value in (label,row['title'],row['file_name'])):
+                if not search or any(needle in (value or '').casefold() for value in (label,row['title'],row['file_name'],row['tags'])):
                     items.append({**record, 'path':'', 'name':row['title']})
                 if search and folder:
                     root = storage.child(storage.documents_dir(), folder)

@@ -12,8 +12,8 @@ function itemUrl(item) {
 }
 function render() {
   const search = $('librarySearch').value.trim().toLowerCase();
-  const matches = items.filter(item => [item.title, item.publicationNumber, item.fileName].join(' ').toLowerCase().includes(search));
-  $('libraryItems').innerHTML = matches.map(item => `<article class="library-card"><p class="muted">${esc(item.publicationNumber || '本地 PDF')}</p><h2><a href="${itemUrl(item)}">${esc(item.title)}</a></h2><p class="muted">${esc(item.fileName || '打开阅读或上传 PDF')}</p><footer><a class="button" href="/files.html?id=${item.id}&scope=${item.scope}">文件实验室</a><a class="button primary" href="${itemUrl(item)}">打开阅读</a>${item.scope === 'library' ? `<button data-remove="${item.id}">删除</button>` : ''}</footer></article>`).join('') || '<div class="empty library-empty"><strong>暂无匹配文献</strong>添加公开号或上传专利 PDF，开始阅读。</div>';
+  const matches = items.filter(item => [item.title, item.publicationNumber, item.fileName, item.tags].join(' ').toLowerCase().includes(search));
+  $('libraryItems').innerHTML = matches.map(item => `<article class="library-card"><p class="muted">${esc(item.publicationNumber || '本地 PDF')}</p><h2><a href="${itemUrl(item)}">${esc(item.title)}</a></h2>${(item.tags || '').split('，').filter(Boolean).map(t=>'<span class="tag">'+esc(t)+'</span> ').join('')}<p class="muted">${esc(item.fileName || '打开阅读或上传 PDF')}</p><footer><a class="button" href="/files.html?id=${item.id}&scope=${item.scope}">文件实验室</a><a class="button primary" href="${itemUrl(item)}">打开阅读</a>${item.scope === 'library' ? `<button data-remove="${item.id}">删除</button>` : ''}</footer></article>`).join('') || '<div class="empty library-empty"><strong>暂无匹配文献</strong>添加公开号或上传专利 PDF，开始阅读。</div>';
   $('libraryItems').querySelectorAll('[data-remove]').forEach(button => {
     button.onclick = async () => {
       if (!confirm('删除这条文献及本机保存的文件和全文？')) return;
@@ -65,3 +65,7 @@ $('libraryShutdown').onclick = async () => {
     document.querySelectorAll('button').forEach(button => { button.disabled = true; });
   } catch (error) { $('libraryStatus').textContent = error.message; }
 };
+
+window.addEventListener('pageshow', event => {
+  if (event.persisted) load().catch(error => { $('libraryStatus').textContent = error.message; });
+});

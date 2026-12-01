@@ -45,7 +45,7 @@
     <section id="ledgerView" class="view">
       <article class="panel">
         <div class="panel-head import-head"><div><h2>台账</h2><p>支持 Excel 批量导入、手动维护、批量导出和删除</p></div><div class="import-actions"><a class="secondary button-link" href="/api/patents/template">下载 Excel 模板</a><button class="secondary" id="excelImportBtn">Excel 批量导入</button><button class="primary" id="exportBtn">批量导出</button><button class="danger" id="batchDeleteBtn">批量删除</button><input hidden type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" id="excelFile"></div></div>
-        <div class="filters"><input id="searchInput" placeholder="搜索名称、申请号、发明人、代理编号或备注"><details class="multi-filter" id="countryFilter"><summary>全部国家/地区</summary><div class="multi-filter-menu"></div></details><details class="multi-filter" id="typeFilter"><summary>全部类型</summary><div class="multi-filter-menu"></div></details><details class="multi-filter" id="statusFilter"><summary>全部状态</summary><div class="multi-filter-menu"></div></details></div>
+        <div class="filters"><input id="searchInput" placeholder="搜索名称、申请号、发明人、代理编号、备注或标签"><details class="multi-filter" id="countryFilter"><summary>全部国家/地区</summary><div class="multi-filter-menu"></div></details><details class="multi-filter" id="typeFilter"><summary>全部类型</summary><div class="multi-filter-menu"></div></details><details class="multi-filter" id="statusFilter"><summary>全部状态</summary><div class="multi-filter-menu"></div></details></div>
         <div class="ledger-summary" id="ledgerSummary"></div>
         <p class="selection-hint" id="selectionHint"></p>
         <div id="ledgerTable"></div>

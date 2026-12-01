@@ -20,7 +20,7 @@ _PDF_JOBS = {}
 def item(item_id, library):
     with closing(connect()) as conn:
         if library:
-            row = conn.execute('SELECT id, title, publication_number AS publicationNumber FROM reading_items WHERE id=?', (item_id,)).fetchone()
+            row = conn.execute('SELECT id, title, tags, publication_number AS publicationNumber FROM reading_items WHERE id=?', (item_id,)).fetchone()
         else:
             row = conn.execute(SELECT_SQL + ' WHERE p.id=?', (item_id,)).fetchone()
     if not row:
@@ -28,12 +28,31 @@ def item(item_id, library):
     return dict(row)
 
 
+def update_tags(item_id, library, payload):
+    value = payload.get('tags')
+    if not isinstance(value, str):
+        raise ValueError('请输入标签。')
+    names = {}
+    for part in re.split(r'[,，、;；\n\r]+', value):
+        name = ' '.join(part.split())
+        if name:
+            names.setdefault(name.casefold(), name)
+    tags = '，'.join(names.values())
+    table = 'reading_items' if library else 'patents'
+    with closing(connect()) as conn, conn:
+        saved = conn.execute(f'UPDATE {table} SET tags=? WHERE id=? AND tags=?',
+                             (tags, item_id, payload.get('previous'))).rowcount
+        if not saved:
+            raise ValueError('记录已变更，请刷新页面后重新编辑标签。')
+    return {'tags': tags}
+
+
 def list_items():
     with closing(connect()) as conn:
-        rows = [dict(row) for row in conn.execute('''SELECT r.id, r.title, r.publication_number AS publicationNumber,
+        rows = [dict(row) for row in conn.execute('''SELECT r.id, r.title, r.tags, r.publication_number AS publicationNumber,
             d.file_name AS fileName, 'library' AS scope FROM reading_items r
             LEFT JOIN reading_documents d ON d.patent_id=r.id ORDER BY r.id DESC''')]
-        rows += [dict(row) for row in conn.execute('''SELECT p.id,p.title,p.publication_number AS publicationNumber,
+        rows += [dict(row) for row in conn.execute('''SELECT p.id,p.title,p.tags,p.publication_number AS publicationNumber,
             d.file_name AS fileName,'ledger' AS scope FROM patents p JOIN patent_documents d ON d.patent_id=p.id
             ORDER BY p.id DESC''')]
     return rows
