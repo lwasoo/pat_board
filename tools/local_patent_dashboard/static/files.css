@@ -1,0 +1,3 @@
+.tools,#crumb,.file-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tools{margin:16px 0}.tools input{flex:1;min-width:150px}#crumb button,.file-row a,.file-row button:first-child{border:0;color:var(--blue);padding:4px;background:transparent}
+.file-row{padding:12px 0;border-top:1px solid var(--line)}.file-row .entry{flex:1;text-align:left;justify-content:flex-start;overflow-wrap:anywhere}.file-row small{color:var(--muted)}#message{color:#815512}

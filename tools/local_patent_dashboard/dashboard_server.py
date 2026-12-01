@@ -28,6 +28,7 @@ from dashboard_notifications import (
     validate_wecom_webhook, send_wecom_markdown, run_due_notifications,
 )
 from dashboard_validation import clean_text, normalized_patent
+from dashboard_file_lab import handle_files
 from dashboard_document_routes import DocumentRoutes
 from dashboard_reader_routes import ReaderRoutes
 from dashboard_documents import remove_managed_document, capabilities
@@ -70,6 +71,8 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
         return urllib.parse.urlsplit(self.path)
 
     def do_GET(self):
+        if handle_files(self, "GET"):
+            return
         if self.handle_reader_route("GET"):
             return
         if self.handle_document_route("GET"):
@@ -112,6 +115,8 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
         return self.send_static(route.path)
 
     def do_POST(self):
+        if handle_files(self, "POST"):
+            return
         if self.handle_reader_route("POST"):
             return
         if self.handle_document_route("POST"):
@@ -272,6 +277,8 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
             self.json_response({"error": str(exc)}, 400)
 
     def do_DELETE(self):
+        if handle_files(self, "DELETE"):
+            return
         if self.handle_reader_route("DELETE"):
             return
         if self.handle_document_route("DELETE"):

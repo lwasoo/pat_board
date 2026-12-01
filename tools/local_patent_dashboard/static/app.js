@@ -493,7 +493,7 @@ function feeDetailRows(group) {
           f.rawValue && String(f.rawValue) !== String(f.amount ?? "")
             ? esc(f.rawValue)
             : "";
-      return `<tr class="fee-detail-row"><td>${esc(f.feeRegion || "—")}</td><td>${esc(f.feeType)}</td><td class="${c}">${esc(f.dueDate || "—")}<span class="subline">${f.paidDate ? `缴费 ${esc(f.paidDate)}` : ""}</span></td><td>${amount || raw || "—"}${amount && raw ? `<span class="subline">原值 ${raw}</span>` : ""}</td><td>${statusBadge(s)}</td><td>${esc(f.note || "")}</td><td class="actions"><button data-fee-edit="${f.id}">编辑</button><button class="delete" data-fee-delete="${f.id}">删除</button></td></tr>`;
+      return `<tr class="fee-detail-row"><td>${esc(f.feeRegion || "—")}</td><td>${esc(f.feeType)}</td><td class="${c}">${esc(f.dueDate || "—")}<span class="subline">${f.paidDate ? `缴费 ${esc(f.paidDate)}` : ""}</span></td><td>${amount || raw || "—"}${amount && raw ? `<span class="subline">原值 ${raw}</span>` : ""}</td><td>${statusBadge(s)}</td><td>${esc(f.note || "")}</td><td class="actions"><a href="/files.html?id=${f.patentId}&scope=ledger&path=年费">年费文件</a> <button data-fee-edit="${f.id}">编辑</button><button class="delete" data-fee-delete="${f.id}">删除</button></td></tr>`;
     })
     .join("");
 }

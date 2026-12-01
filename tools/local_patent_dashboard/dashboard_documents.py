@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
-import uuid
+import dashboard_storage as storage
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -127,13 +127,30 @@ def capabilities():
             "languages": languages, "maxBytes": MAX_PDF_SIZE, "maxPages": MAX_PAGES}
 
 
-def document_record(patent_id, library=False):
-    with closing(connect()) as conn:
-        table = "reading_items" if library else "patents"
-        patent = conn.execute(f"SELECT id FROM {table} WHERE id=?", (patent_id,)).fetchone()
-        if not patent:
-            raise FileNotFoundError("专利不存在。")
+def document_record(patent_id, library=False, hint=""):
+    with _LOCK, closing(connect()) as conn, conn:
         table = "reading_documents" if library else "patent_documents"
+        row = conn.execute(f"SELECT * FROM {table} WHERE patent_id=?", (patent_id,)).fetchone()
+        previous = managed_path(row["object_path"]) if row else None
+        if previous and str(previous) in _ACTIVE:
+            return dict(row)
+        if not hint and previous and (previous.parent.parent == storage.documents_dir() or previous.parents[2].name.startswith(("文献-", "台账-"))):
+            hint = read_analysis(previous).get("metadata", {}).get("publicationNumber", "")
+        root = storage.folder_for(conn, patent_id, library, hint, active=_ACTIVE)
+        if previous and previous.is_file() and previous.parent.parent == storage.documents_dir() and re.fullmatch(r"[0-9a-f]{32}", previous.parent.name):
+            directory = storage.revision_dir(root)
+            try:
+                shutil.copy2(previous, directory / "original.pdf")
+                analysis = previous.with_name("analysis.json")
+                if analysis.is_file():
+                    shutil.copy2(analysis, directory / analysis.name)
+                conn.execute(f"UPDATE {table} SET object_path=? WHERE patent_id=?",
+                             ((directory / "original.pdf").relative_to(settings.DATA_DIR).as_posix(), patent_id))
+                conn.commit()
+            except Exception:
+                shutil.rmtree(directory)
+                raise
+            remove_managed_document(row["object_path"])
         row = conn.execute(f"SELECT * FROM {table} WHERE patent_id=?", (patent_id,)).fetchone()
         return dict(row) if row else None
 
@@ -147,11 +164,15 @@ def managed_path(relative):
 
 
 def remove_managed_document(relative):
-    # Remove only this application's UUID document directory, never external PDFs.
-    path = managed_path(relative)
-    if path.parent.parent == (settings.DATA_DIR / "documents").resolve() and re.fullmatch(r"[0-9a-f]{32}", path.parent.name):
-        with _LOCK:
-            shutil.rmtree(path.parent, ignore_errors=True)
+    with _LOCK:
+        path = managed_path(relative)
+        base = storage.documents_dir()
+        legacy = path.parent.parent == base and re.fullmatch(r"[0-9a-f]{32}", path.parent.name)
+        version = len(path.parents) >= 4 and path.parents[3] == base and path.parents[1].name == "_原文" and path.parent.name.isdigit()
+        if path.name == "original.pdf" and (legacy or version) and str(path) not in _ACTIVE:
+            for name in ("original.pdf", "analysis.json", "analysis.tmp"):
+                path.with_name(name).unlink(missing_ok=True)
+            storage.prune(path.parent)
 
 
 def read_analysis(path):
@@ -228,18 +249,24 @@ def upload_document(patent_id, data, file_name, library=False, *, online_text=No
         with engine.open(stream=data, filetype="pdf") as pdf:
             if pdf.needs_pass or not 0 < len(pdf) <= MAX_PAGES:
                 raise ValueError("PDF 不能加密，且页数需在 1 至 150 页之间。")
+            hint = extract_metadata(pdf[0].get_text())["publicationNumber"]
+            if not hint:
+                number = re.search(r'(?:US|CN)\d{7,12}(?:[ABUYS]\d?)?', file_name, re.I)
+                hint = number[0] if number else ""
     except (RuntimeError, engine.FileDataError) as exc:
         raise ValueError("PDF 文件损坏或无法读取。") from exc
     with _LOCK:
-        previous = document_record(patent_id, library)
         if len(_ACTIVE) >= 4:
             raise ValueError("已有多个文件等待识别，请稍后再上传。")
-        directory = settings.DATA_DIR / "documents" / uuid.uuid4().hex
-        directory.mkdir(parents=True)
+        hint = (online_text or {}).get("source", {}).get("publicationNumber") or hint
+        previous = document_record(patent_id, library, hint)
+        with closing(connect()) as conn, conn:
+            root = storage.folder_for(conn, patent_id, library, hint, active=_ACTIVE)
+        directory = storage.revision_dir(root)
         path = directory / "original.pdf"
-        path.write_bytes(data)
         relative = path.relative_to(settings.DATA_DIR).as_posix()
         try:
+            path.write_bytes(data)
             initial = {"status": "queued", "message": "等待识别", "progress": 0}
             if online_text:
                 initial.update(mode="drawings", message="正在读取 PDF 附图目录",

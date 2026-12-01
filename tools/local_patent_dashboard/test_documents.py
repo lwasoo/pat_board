@@ -92,6 +92,56 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(result['analysis']['status'],'ready',result)
         return result
 
+    def files(self, method='GET', data=None, **params):
+        query = urllib.parse.urlencode({'id':self.id, **params})
+        req = urllib.request.Request(self.base+'/api/files?'+query, data=data, method=method)
+        with urllib.request.urlopen(req, timeout=10) as response:
+            body = response.read()
+            return json.loads(body) if 'json' in response.headers['Content-Type'] else body
+
+    def test_file_lab_upload_search_replacement_and_pruning(self):
+        pdf = sample_pdf()
+        self.request(method='POST', data=pdf)
+        self.wait_ready()
+        record = documents.document_record(self.id)
+        root = config.DATA_DIR/'documents'/'CN123456789A'
+        self.assertIn(root, documents.managed_path(record['object_path']).parents)
+        self.files('POST', action='mkdir', name='审查')
+        self.files('POST', path='审查', action='mkdir', name='答复')
+        self.files('POST', b'notice', path='审查/答复', action='upload', name='通知书.pdf')
+        self.files('POST', b'receipt', path='年费', action='upload', name='凭证.pdf')
+        for name in ['../越界', '_原文', 'CON', 'a:b']:
+            with self.assertRaises(urllib.error.HTTPError):
+                self.files('POST', b'x', action='upload', name=name)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.files('POST', b'overwrite', path='年费', action='upload', name='凭证.pdf')
+        self.assertEqual(self.files(q='通知')['items'][0]['path'], '审查/答复/通知书.pdf')
+        self.assertEqual(self.files(action='catalog', q='通知')['items'][0]['id'], self.id)
+        self.request(method='POST', data=pdf)
+        self.wait_ready()
+        self.assertEqual(self.files(action='download', path='年费/凭证.pdf'), b'receipt')
+        self.files('DELETE', path='审查/答复/通知书.pdf')
+        self.assertFalse((root/'审查').exists())
+        version = self.files()['items'][0]['version']
+        self.files('DELETE', action='original', version=version)
+        self.assertTrue((root/'年费/凭证.pdf').exists())
+        self.files('DELETE', path='年费')
+        self.assertFalse(root.exists())
+
+    def test_file_lab_migrates_legacy_pdf_and_analysis(self):
+        directory = config.DATA_DIR/'documents'/('a'*32)
+        directory.mkdir(parents=True)
+        pdf = sample_pdf()
+        (directory/'original.pdf').write_bytes(pdf)
+        documents.save_analysis(directory/'original.pdf', {'status':'ready','metadata':{'publicationNumber':'CN123456789A'}})
+        with closing(connect()) as conn, conn:
+            conn.execute("INSERT INTO patent_documents(patent_id,object_path,file_name,size) VALUES(?,?,?,?)",
+                         (self.id, 'documents/'+directory.name+'/original.pdf','旧专利.pdf',len(pdf)))
+        self.assertEqual(self.files()['folder'], 'CN123456789A')
+        self.assertFalse(directory.exists())
+        self.assertEqual(self.request('/file'), pdf)
+        self.assertEqual(self.request()['document']['analysis']['metadata']['publicationNumber'], 'CN123456789A')
+
     def test_missing_engine_scan_fails_without_rendering_every_page(self):
         with patch.object(documents,'ocr_command',return_value=[]), patch.object(documents,'ocr_page') as ocr, patch.object(documents,'render_for_ocr') as render:
             self.request(method='POST',data=sample_pdf(scanned=True))

@@ -4,6 +4,7 @@ const query = new URLSearchParams(location.search);
 const id = Number(query.get('id'));
 const library = query.get('library') === '1';
 const scope = library ? 'library' : 'ledger';
+$('fileLab').href = '/files.html?' + new URLSearchParams({id,scope});
 const tabs = {basic:'基本信息',claims:'权利要求',description:'说明书',drawings:'附图',pdf:'原 PDF'};
 const labels = {title:'专利名称',applicationNumber:'申请号',publicationNumber:'公开号/授权号',applicationDate:'申请日',owner:'申请人/权利人',inventors:'发明人',classification:'IPC 分类号',abstract:'摘要'};
 const state = {patent:null,document:null,online:null,textSource:"pdf",onlineTimer:null,pdfTimer:null,pdfJob:null,tabs:{left:'claims',right:'drawings'},filters:{left:'all',right:'all'},page:{left:1,right:1},selected:null,annotation:false,timer:null};

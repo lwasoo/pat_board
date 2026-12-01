@@ -59,6 +59,8 @@ class DocumentRoutes:
             self.json_response({"error": str(exc)}, 400)
         except sqlite3.IntegrityError:
             self.json_response({"error": "关联专利已变更，请刷新后重试。"}, 409)
+        except (BrokenPipeError, ConnectionResetError):
+            return True
         except OSError:
             self.json_response({"error": "无法读写专利文件，请检查 data 目录权限。"}, 500)
         return True

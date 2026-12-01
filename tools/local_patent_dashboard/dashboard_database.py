@@ -161,6 +161,9 @@ def initialize_database() -> None:
         for name, definition in migrations.items():
             if name not in columns:
                 conn.execute(f"ALTER TABLE patents ADD COLUMN {name} {definition}")
+        for table in ('patents', 'reading_items'):
+            if 'folder_name' not in {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN folder_name TEXT NOT NULL DEFAULT ''")
         fee_columns = {row[1] for row in conn.execute("PRAGMA table_info(fees)")}
         fee_migrations = {
             "fee_region": "TEXT NOT NULL DEFAULT ''",

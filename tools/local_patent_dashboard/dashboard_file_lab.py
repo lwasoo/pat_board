@@ -1,0 +1,178 @@
+"""Search and manage user files beside a patent's managed reading document."""
+import os
+import shutil
+import tempfile
+import urllib.parse
+from contextlib import ExitStack, closing
+
+import dashboard_documents as docs
+import dashboard_storage as storage
+from dashboard_database import connect
+
+
+def resolve(root, relative):
+    path = root
+    for name in relative.split('/') if relative else []:
+        if name.casefold() == '_原文':
+            raise ValueError('专利原文请通过阅读面板管理。')
+        path = storage.child(path, name)
+    return path
+
+
+def entries(root, directory, search):
+    result = []
+    if not directory.exists():
+        return result
+    pending = [directory]
+    while pending:
+        for path in pending.pop().iterdir():
+            if path.name.startswith('.') or path.name == '_原文':
+                continue
+            try:
+                storage.child(path.parent, path.name)
+            except ValueError:
+                continue
+            folder = path.is_dir()
+            if search and folder:
+                pending.append(path)
+            if search.casefold() in path.name.casefold():
+                result.append({'name':path.name, 'path':path.relative_to(root).as_posix(),
+                               'folder':folder, 'size':0 if folder else path.stat().st_size})
+    return sorted(result, key=lambda entry: (not entry['folder'], entry['path'].casefold()))
+
+
+def inspect(record_id, library):
+    record = docs.document_record(record_id, library)
+    table = 'reading_items' if library else 'patents'
+    with closing(connect()) as conn:
+        row = conn.execute(f'SELECT title,folder_name FROM {table} WHERE id=?', (record_id,)).fetchone()
+    return storage.child(storage.documents_dir(), row['folder_name']), row['title'], record
+
+
+def listing(record_id, library, relative, search):
+    root, title, record = inspect(record_id, library)
+    directory = resolve(root, relative)
+    # A fee folder is virtual until the first receipt is uploaded.
+    if relative != '年费' and relative and not directory.is_dir():
+        raise FileNotFoundError('目录已回收。')
+    items = entries(root, directory, search)
+    if not relative and record and search.casefold() in record['file_name'].casefold():
+        items.insert(0, {'name':record['file_name'], 'original':True, 'version':docs.managed_path(record['object_path']).parent.name, 'size':record['size'], 'path':''})
+    return {'folder':root.name, 'title':title, 'items':items}
+
+
+def catalog(search):
+    """Search names across patents, including files added outside the app."""
+    items = []
+    needle = search.casefold()
+    with closing(connect()) as conn:
+        for table, docs_table, scope in [('reading_items','reading_documents','library'), ('patents','patent_documents','ledger')]:
+            rows = conn.execute(f"""SELECT p.id,p.title,p.publication_number,p.folder_name,d.file_name
+                FROM {table} p LEFT JOIN {docs_table} d ON p.id=d.patent_id ORDER BY p.id DESC""")
+            for row in rows:
+                folder = row['folder_name']
+                label = folder or row['publication_number'] or row['title']
+                record = {'id':row['id'], 'scope':scope, 'title':row['title'], 'number':label}
+                if not search or any(needle in (value or '').casefold() for value in (label,row['title'],row['file_name'])):
+                    items.append({**record, 'path':'', 'name':row['title']})
+                if search and folder:
+                    root = storage.child(storage.documents_dir(), folder)
+                    for entry in entries(root, root, search):
+                        items.append({**record, **entry})
+    return {'items':items}
+
+
+def stage_upload(source, size, staged):
+    if not 0 <= size <= docs.MAX_PDF_SIZE:
+        raise ValueError('单个附件最大 50 MB。')
+    remaining = size
+    while remaining:
+        chunk = source.read(min(remaining, 1024 * 1024))
+        if not chunk:
+            raise ValueError('上传中断。')
+        staged.write(chunk)
+        remaining -= len(chunk)
+    staged.seek(0)
+
+
+def add_entry(dest, upload):
+    if upload is None:
+        dest.mkdir()
+        return
+    with dest.open('xb') as target:
+        try:
+            shutil.copyfileobj(upload, target)
+        except OSError:
+            target.close()
+            dest.unlink(missing_ok=True)
+            raise
+
+
+def handle_files(handler, method):
+    route = handler.route()
+    if route.path != '/api/files':
+        return False
+    query = dict(urllib.parse.parse_qsl(route.query))
+    try:
+        origin = handler.headers.get('Origin')
+        if method != 'GET' and origin and urllib.parse.urlsplit(origin).netloc != handler.headers.get('Host'):
+            raise ValueError('请从本机看板执行文件操作。')
+        record_id = int(query.get('id', 0))
+        library = query.get('scope') == 'library'
+        relative = query.get('path', '')
+        action = query.get('action', '')
+        with ExitStack() as files:
+            upload = None
+            download = None
+            if method == 'POST' and action == 'upload':
+                upload = files.enter_context(tempfile.TemporaryFile())
+                stage_upload(handler.rfile, int(handler.headers['Content-Length']), upload)
+            with docs._LOCK:
+                if method == 'GET' and action == 'catalog':
+                    response = catalog(query.get('q', '').strip())
+                elif method == 'GET' and not action:
+                    response = listing(record_id, library, relative, query.get('q', '').strip())
+                else:
+                    root, _, record = inspect(record_id, library)
+                    path = resolve(root, relative)
+                    if method == 'GET' and action == 'download' and relative:
+                        download = files.enter_context(path.open('rb'))
+                    elif method == 'POST' and action in ('mkdir', 'upload'):
+                        dest = resolve(root, '/'.join(filter(None, (relative, storage.safe_name(query.get('name',''))))))
+                        if not relative or relative == '年费':
+                            path.mkdir(parents=True, exist_ok=True)
+                        add_entry(dest, upload)
+                    elif method == 'DELETE' and action == 'original' and not relative:
+                        if not record or docs.managed_path(record['object_path']).parent.name != query.get('version'):
+                            raise ValueError('原文版本已变更，请刷新后再删除。')
+                        docs.delete_document(record_id, library)
+                    elif method == 'DELETE' and relative:
+                        if path.is_dir():
+                            shutil.rmtree(path)
+                        else:
+                            path.unlink()
+                        storage.prune(path.parent)
+                    else:
+                        raise ValueError('无效的文件操作。')
+                    while relative and not resolve(root, relative).is_dir():
+                        relative = relative.rpartition('/')[0]
+                    response = {'path':relative}
+            if download is not None:
+                handler.send_response(200)
+                handler.send_header("Content-Type", "application/octet-stream")
+                handler.send_header("Content-Disposition", "attachment; filename*=UTF-8''"+urllib.parse.quote(path.name))
+                handler.send_header("Content-Length", str(os.fstat(download.fileno()).st_size))
+                handler.send_header("X-Content-Type-Options", "nosniff")
+                handler.end_headers()
+                shutil.copyfileobj(download, handler.wfile)
+                return True
+        handler.json_response(response)
+    except (BrokenPipeError, ConnectionResetError):
+        return True
+    except FileNotFoundError:
+        handler.json_response({'error':'文件、目录或专利已不存在。'}, 404)
+    except FileExistsError:
+        handler.json_response({'error':'名称已存在。'}, 409)
+    except (ValueError, TypeError, KeyError, OSError) as exc:
+        handler.json_response({'error':str(exc)}, 400)
+    return True
