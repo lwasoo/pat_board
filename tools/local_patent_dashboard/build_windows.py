@@ -187,18 +187,26 @@ def publish_bundle(bundle, target, archive=None, archive_target=None):
                 destination.replace(saved)
                 moved_old.append((saved,destination))
             source.replace(destination)
-            installed.append(destination)
+            installed.append((source, destination))
     except OSError as exc:
+        failed_path = destination
         try:
-            for destination in reversed(installed):
-                if destination.is_dir(): shutil.rmtree(destination)
-                else: destination.unlink(missing_ok=True)
+            for source, destination in reversed(installed):
+                destination.replace(source)
             for saved,destination in reversed(moved_old):
                 saved.replace(destination)
         except OSError as recovery:
             raise ValueError(f'无法恢复旧输出，备份保留在 {backup}；data 未修改。') from recovery
         shutil.rmtree(backup)
-        raise ValueError('无法更新输出，请先退出正在运行的看板后重试；已有 data 未修改。') from exc
+        pending = Path(tempfile.mkdtemp(prefix='待更新-', dir=target.parent))
+        for source, _ in operations:
+            source.replace(pending/source.name)
+        raise ValueError(
+            f'更新 {failed_path} 失败：{exc}。已有 data 未修改。\n'
+            f'已验证的新文件保存在 {pending}。退出看板并解除文件占用后，'
+            f'把其中的 EXE 和 ocr 等程序文件复制到 {target} 并覆盖同名文件，无需重新编译。'
+            + (f' ZIP 可单独复制到 {archive_target}。' if archive is not None else '')
+        ) from exc
     try:
         shutil.rmtree(backup)
     except OSError:

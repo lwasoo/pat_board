@@ -80,7 +80,7 @@ class WindowsBundleTests(unittest.TestCase):
         archive=self.root/'new.zip';bundle.make_archive(stage,archive)
         real_replace=Path.replace
         def replace(path,destination):
-            if path==stage/'ocr':raise PermissionError('simulated live OCR lock')
+            if path==stage/'ocr' and destination==target/'ocr':raise PermissionError('simulated live OCR lock')
             return real_replace(path,destination)
         with patch.object(Path,'replace',new=replace):
             with self.assertRaisesRegex(ValueError,'已有 data 未修改'):
@@ -89,6 +89,11 @@ class WindowsBundleTests(unittest.TestCase):
         for name in bundle.MANAGED:
             if name!='ocr':self.assertEqual((target/name).read_text(encoding='utf-8'),'OLD')
         self.assertTrue((target/'ocr/tesseract/tesseract.exe').exists())
+        pending, = self.root.glob('待更新-*')
+        self.assertEqual((pending/bundle.APP_EXE).read_text(encoding='utf-8'), 'new '+bundle.APP_EXE)
+        self.assertEqual((pending/'ocr/tesseract/tesseract.exe').read_bytes(), b'engine')
+        self.assertTrue((pending/'new.zip').is_file())
+        self.assertFalse((pending/'data').exists())
 
     def test_relocated_validation_runs_both_models_and_packaged_app(self):
         stage=self.fixture_bundle('移动后的 portable bundle')
