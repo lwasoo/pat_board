@@ -72,26 +72,61 @@ function renderBasic() {
       (a.warnings?.length?card('待核对事项',`<ul class="warning-list">${a.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul>`):''):'')+
     card('文件',state.document?`<p>${esc(state.document.fileName)}</p><p class="muted">${(state.document.size/1024/1024).toFixed(2)} MB · ${a.pageCount || '—'} 页 · ${esc(a.reviewed?'已人工校对':'识别内容待核对')}</p>`:'<p class="muted">还没有上传 PDF。</p>');
 }
-function claimHTML(text) {
-  const refs=new Map((analysis().references || []).map(r=>[r.number,r]));
-  const raw=String(text || '');
-  let output='',cursor=0;
-  const pattern=/([（(])\s*(\d{1,5}[a-zA-Z]?)\s*([）)])|(\d{1,5}[a-zA-Z]?)/g;
-  for(const match of raw.matchAll(pattern)) {
-    const number=match[2] || match[4],reference=refs.get(number),index=match.index;
-    output+=esc(raw.slice(cursor,index));
-    const prefix=raw.slice(Math.max(0,index-90),index).trim().replace(/\s+/g,' ').toLowerCase();
-    const name=String(reference?.name || '').replace(/\s+/g,' ').toLowerCase();
-    const wholeNumber=!/[0-9A-Za-z]/.test(raw[index-1] || '') && !/[0-9A-Za-z]/.test(raw[index+match[0].length] || '');
-    const named=reference && (prefix.endsWith(name) || prefix.replace(/s$/,'').endsWith(name.replace(/s$/,'')));
-    const linked=reference && (match[2] || (wholeNumber && named));
-    output+=linked?`<button class="reference ${state.selected===number?'selected':''}" data-reference="${number}" title="${esc(reference.name)}：查看附图中的候选编号 ${number}">${esc(match[0])}</button>`:esc(match[0]);
-    cursor=index+match[0].length;
+let cachedParts;
+function partIndex() {
+  const references = analysis().references;
+  if (cachedParts && cachedParts.references === references) return cachedParts;
+  const names = new Map(), numbers = new Set();
+  const normalize = name => name.trim().toLowerCase().replace(/\s+/g, ' ');
+  for (const ref of references || []) {
+    if (!/^\d{1,5}[a-z]?$/i.test(ref.number)) continue;
+    numbers.add(ref.number);
+    const name = normalize(ref.name || '');
+    if (name.length < 2) continue;
+    const variants = [name];
+    if (/[a-z]$/.test(name) && !/(ss|us|is)$/.test(name))
+      variants.push(name.endsWith('s') ? name.slice(0,-1) : name+'s');
+    for (const variant of variants) {
+      if (!names.has(variant)) names.set(variant, new Set());
+      names.get(variant).add(ref.number);
+    }
   }
-  output+=esc(raw.slice(cursor));
-  return output.replace(/其特征在于/g,'<span class="characterizing">其特征在于</span>');
+  const alternatives = [...names.keys()].sort((a,b)=>b.length-a.length).map(name => {
+    const literal = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+    return (/^[a-z]/.test(name) ? '(?<![a-z0-9])' : '') + literal + (/[a-z]$/.test(name) ? '(?![a-z])' : '');
+  });
+  const numeral = '(?:[（(]\\s*(\\d{1,5}[a-z]?)\\s*[）)]|(\\d{1,5}[a-z]?)(?![a-z0-9]))';
+  const pattern = new RegExp('('+(alternatives.join('|') || '(?!)')+')(?:\\s*'+numeral+')?|[（(]\\s*(\\d{1,5}[a-z]?)\\s*[）)]','gi');
+  return cachedParts = {references, names, numbers, normalize, pattern};
 }
-
+function claimHTML(text) {
+  const raw = String(text || ''), index = partIndex();
+  const plain = s => esc(s).replace(/其特征在于/g,'<span class="characterizing">其特征在于</span>');
+  let output = '', cursor = 0;
+  for (const match of raw.matchAll(index.pattern)) {
+    output += plain(raw.slice(cursor,match.index));
+    const explicit = match[2] || match[3] || match[4];
+    const ids = explicit ? (index.numbers.has(explicit) ? [explicit] : [])
+      : [...index.names.get(index.normalize(match[1]))];
+    const selected = ids.includes(state.selected);
+    output += ids.length ? `<button class="reference ${selected?'selected':''}" data-parts="${ids.join(' ')}" ${ids.length===1?'data-reference="'+ids[0]+'"':''} title="查看附图编号 ${ids.join('、')}">${esc(match[0])}</button>` : plain(match[0]);
+    cursor = match.index + match[0].length;
+  }
+  return output + plain(raw.slice(cursor));
+}
+function choosePart(button, side) {
+  const dialog = document.createElement('dialog');
+  dialog.innerHTML = '<h2>选择部件编号</h2>' + button.dataset.parts.split(' ').map(n =>
+    `<button data-choice="${n}">${esc(button.textContent)} · ${n}</button>`).join(' ') + ' <button data-close>取消</button>';
+  document.body.append(dialog);
+  dialog.onclose = () => dialog.remove();
+  dialog.onclick = e => {
+    if (e.target.tagName !== 'BUTTON') return;
+    dialog.close();
+    if (e.target.dataset.choice) selectReference(e.target.dataset.choice, side, true);
+  };
+  dialog.showModal();
+}
 function renderClaims(side) {
   const missing=requireDocument(); if(missing)return missing;
   const claims=analysis().claims || [];
@@ -166,13 +201,46 @@ function renderDescription() {
   return card('说明书', note + `<div class="description">${paragraphs}</div>`);
 }
 
+function drawingHotspots(refs, page, region) {
+  if (state.annotation) return '';
+  return refs.flatMap(r => (r.matches || []).filter(m => m.page===page && m.box && m.box[1]>=region.top && m.box[1]<region.top+region.height).map(m => {
+    const [x,y,width,height] = m.box;
+    const selected = r.number === state.selected;
+    return `<button class="drawing-link ${selected?'number-box':''} ${m.source==='manual'?'manual':''}" data-drawing-reference="${esc(r.number)}" title="${esc(r.number)}" aria-label="${esc(r.name)} ${esc(r.number)}，查看对应文字" style="left:${x*100}%;top:${(y-region.top)/region.height*100}%;width:${width*100}%;height:${height/region.height*100}%"></button>`;
+  })).join('');
+}
+function scrollText(side) {
+  const hit = $(side+'Pane').querySelector('.reference.selected');
+  hit?.scrollIntoView({block:'center'});
+  return !!hit;
+}
+function selectDrawing(number, side, page, notify=false) {
+  const other = side==='left'?'right':'left';
+  const target = document.body.classList.contains('single') ? side : other;
+  state.selected = number;
+  state.page[side] = page;
+  if (notify && document.body.classList.contains('popout') && channel && window.opener && !window.opener.closed) {
+    renderPane(side);
+    broadcast({type:'drawing-reference',number,page});
+    return;
+  }
+  if (!['claims','description'].includes(state.tabs[target])) state.tabs[target]='description';
+  state.filters[target]='all';
+  render();
+  if (!scrollText(target)) {
+    state.tabs[target] = state.tabs[target]==='claims'?'description':'claims';
+    renderPane(target);
+    if (!scrollText(target)) toast('当前文本中未找到对应部件');
+  }
+  if (notify) broadcast({type:'drawing-reference',number,page});
+}
 function renderDrawings(side) {
   if (!state.document && state.pdfJob?.status === 'fetching') return empty('正在获取原文 PDF','下载并识别完成后，这里会显示附图。');
   if (!state.document && state.pdfJob?.status === 'failed') return empty('原文 PDF 获取失败', state.pdfJob.error);
   const missing=requireDocument(); if(missing)return missing;
   const a=analysis(), pages=a.pages || [], figures=pages.filter(p=>p.section==='drawings');
   const pdf = state.document?.analysis;
-  const retryOcr = pdf?.drawingError ? '<button data-drawing-ocr>重试附图 OCR</button>' : '';
+  const retryOcr = pdf?.drawingError ? '<button data-drawing-ocr>重试附图 OCR</button>' : figures.some(p=>!p.visionChecked) ? '<button data-drawing-ocr>识别图上标号</button>' : '';
   if (!figures.length && pdf?.mode === 'drawings') return empty(
     ['queued', 'processing'].includes(pdf.status) ? pdf.message : '尚未定位到附图页',
     pdf.drawingError || '可在「原 PDF」中直接翻页。') + retryOcr;
@@ -182,11 +250,11 @@ function renderDrawings(side) {
   const reference=(a.references || []).find(r=>r.number===state.selected);
   const matches=reference?.matches.filter(m=>m.page===target.number) || [];
   return retryOcr + `<div class="figure-toolbar"><select data-page aria-label="选择附图页面">${figures.map(p=>`<option value="${p.number}" ${p.number===target.number?'selected':''}>第 ${p.number} 页 · 附图</option>`).join('')}</select><button data-clear-annotations>撤销本页人工标注</button><button data-annotate>${state.annotation?'取消手工标注':'＋ 手工标注图号'}</button><span class="muted">${figures.length} 页附图，可向下滚动连续浏览</span></div>`+
-    (reference?`<div class="notice">当前部件：<b>${esc(reference.name)} (${esc(reference.number)})</b> · 本页 ${matches.length} 个候选位置。${matches.length?'请对照引线和原图核对。':'未找到匹配位置，可切换页面或手工标注。'}</div>`:'<div class="notice">点击另一栏权利要求中的部件编号，可高亮本页候选位置。</div>')+
+    (reference?`<div class="notice">当前部件：<b>${esc(reference.name)} (${esc(reference.number)})</b> · 本页 ${matches.length} 个候选位置。${matches.length?'请对照引线和原图核对。':'未找到匹配位置，可切换页面或手工标注。'}</div>`:'<div class="notice">点击图上已定位的标号可查看对应文字；点击正文中的部件可定位附图。</div>')+
     (state.annotation?'<p class="muted">点击图中编号位置，再输入正确的编号。手工标注会保存在当前 PDF 的识别结果中。</p>':'')+
     figures.map(p=>{
       const regions=!state.annotation && p.figureRegions?.length?p.figureRegions:[{top:0,height:1,label:'附图'}];
-      return regions.map((region,index)=>`<div class="figure-page ${state.annotation?'annotating':''}" data-figure="${p.number}" style="aspect-ratio:${(p.aspectRatio || .707)/region.height}"><img loading="lazy" style="position:absolute;top:${-region.top/region.height*100}%;width:100%;min-height:0" src="${docURL('/page')}&page=${p.number}" alt="${esc(region.label)}，PDF 第 ${p.number} 页" draggable="false">${(reference?.matches || []).filter(m=>m.page===p.number && m.box[1]>=region.top && m.box[1]<region.top+region.height).map(m=>`<span class="number-box ${m.source==='manual'?'manual':''}" title="${esc(m.text)}" style="left:${m.box[0]*100}%;top:${(m.box[1]-region.top)/region.height*100}%;width:${m.box[2]*100}%;height:${m.box[3]/region.height*100}%"></span>`).join('')}</div><p class="figure-caption">${esc(region.label)} · PDF 第 ${p.number} 页</p>`).join('');
+      return regions.map((region,index)=>`<div class="figure-page ${state.annotation?'annotating':''}" data-figure="${p.number}" style="aspect-ratio:${(p.aspectRatio || .707)/region.height}"><img loading="lazy" style="position:absolute;top:${-region.top/region.height*100}%;width:100%;min-height:0" src="${docURL('/page')}&page=${p.number}" alt="${esc(region.label)}，PDF 第 ${p.number} 页" draggable="false">${drawingHotspots(a.references || [],p.number,region)}</div><p class="figure-caption">${esc(region.label)} · PDF 第 ${p.number} 页</p>`).join('');
     }).join('');
 }
 function renderPane(side) {
@@ -205,9 +273,11 @@ function renderPane(side) {
     if (retryOcr) retryOcr.onclick = () => prepareDrawings(true);
     prepareDrawings();
   }
-  root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{if(side==='right')state.awaitingDrawings=false;state.tabs[side]=b.dataset.tab;renderPane(side);root.querySelector('.pane-content').scrollTop=0;});
+  root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{if(side==='right')state.awaitingDrawings=false;state.tabs[side]=b.dataset.tab;renderPane(side);if(!state.selected || !scrollText(side))root.querySelector('.pane-content').scrollTop=0;});
   root.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{state.filters[side]=b.dataset.filter;renderPane(side);});
   root.querySelectorAll('[data-reference]').forEach(b=>b.onclick=()=>selectReference(b.dataset.reference,side,true));
+  root.querySelectorAll('[data-parts]:not([data-reference])').forEach(b=>b.onclick=()=>choosePart(b,side));
+  root.querySelectorAll('[data-drawing-reference]').forEach(b=>b.onclick=()=>selectDrawing(b.dataset.drawingReference,side,Number(b.closest('[data-figure]').dataset.figure),true));
   const page=root.querySelector('[data-page]');if(page)page.onchange=()=>{state.page[side]=+page.value;root.querySelector(`[data-figure="${page.value}"]`)?.scrollIntoView({block:'start',behavior:'smooth'});};
   const clear=root.querySelector('[data-clear-annotations]');if(clear)clear.onclick=async()=>{if(!confirm('撤销本页所有人工补标？自动识别结果会保留。'))return;try{await patchAnalysis({clearAnnotations:state.page[side]});render();}catch(e){toast(e.message);}};
   const annotate=root.querySelector('[data-annotate]');if(annotate)annotate.onclick=()=>{state.annotation=!state.annotation;renderPane(side);};
@@ -251,12 +321,13 @@ function selectReference(number,side,broadcastEvent=false) {
   const target=document.body.classList.contains('popout')?'right':document.body.classList.contains('single')?side:other;
   if(reference?.matches.length)state.page[target]=reference.matches[0].page;
   state.tabs[target]='drawings';render();
-  $(target+'Pane').querySelector(`[data-figure="${state.page[target]}"]`)?.scrollIntoView({block:'start',behavior:'smooth'});
+  $(target+'Pane').querySelector(`.number-box[data-drawing-reference="${CSS.escape(number)}"]`)?.scrollIntoView({block:'start',behavior:'smooth'});
   if(!reference?.matches.length && !state.requestingDrawings)toast('尚未找到该编号的位置，可在附图中手工补标');
   if(broadcastEvent)broadcast({type:'reference',number});
 }
 if(channel)channel.onmessage=async event=>{
   if(event.data.type==='reference')selectReference(String(event.data.number),'left');
+  if(event.data.type==='drawing-reference')selectDrawing(String(event.data.number),document.body.classList.contains('single') && !document.body.classList.contains('popout')?'left':'right',event.data.page);
   if(event.data.type==='document')await refreshDocument();
   if(event.data.type==='fulltext')await refreshOnline();
   if(event.data.type==='pdf-download'){await refreshPdf();await refreshDocument();}
@@ -291,7 +362,7 @@ async function refreshDocument() {
     render();
     if (status === 'ready' && previous !== 'ready' && state.selected) {
       for (const side of ['left', 'right']) if (state.tabs[side] === 'drawings') {
-        $(side+'Pane').querySelector(`[data-figure="${state.page[side]}"]`)?.scrollIntoView({block:'start'});
+        $(side+'Pane').querySelector('.drawing-link.number-box')?.scrollIntoView({block:'start'});
       }
     }
   }

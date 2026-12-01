@@ -17,3 +17,6 @@
 .paragraph-body { overflow-wrap:anywhere; min-width:0; }
 .description-heading { margin:1.3em 0 .9em; line-height:1.8; }
 @media(max-width:600px) { .description-paragraph { grid-template-columns:4.2em minmax(0,1fr); gap:.35em; } }
+
+.figure-page .drawing-link{position:absolute;padding:0;min-width:0;min-height:0;border:1px dotted #54718f99;border-radius:2px;background:transparent;pointer-events:auto}
+.figure-page .drawing-link:is(:hover,:focus-visible,.number-box){background:#ffc94a44;outline:2px solid #c58109;z-index:1}

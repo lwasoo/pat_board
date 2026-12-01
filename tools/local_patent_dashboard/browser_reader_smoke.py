@@ -113,6 +113,20 @@ def main():
                 ocr.assert_not_called()
                 page.locator('#leftPane [data-reference="104"]').last.click()
                 expect(page.locator('#rightPane .number-box')).to_have_count(1, timeout=10000)
+                page.locator('#rightPane [data-drawing-reference="104"]').click()
+                expect(page.locator('#leftPane .claim-body .reference.selected')).to_have_text('transformer')
+                page.locator('#leftPane [data-tab="description"]').click()
+                expect(page.locator('#leftPane .paragraph-body .reference.selected')).to_have_text('transformer (104)')
+                page.locator('#leftPane [data-tab="claims"]').click()
+                page.locator('#leftPane .claim-body .reference.selected').click()
+                expect(page.locator('#rightPane .number-box[title="104"]')).to_be_visible()
+                with page.expect_popup() as second_screen:
+                    page.locator('#popout').click()
+                popup = second_screen.value
+                popup.locator('#rightPane [data-drawing-reference="116B"]').click()
+                expect(page.locator('#leftPane .paragraph-body .reference.selected')).to_have_text('middle member 116B')
+                expect(popup.locator('#rightPane [data-figure]')).to_be_visible()
+                popup.close()
                 ocr_calls = ocr.call_count
                 assert ocr_calls == 1, ocr_calls
                 page.reload()
