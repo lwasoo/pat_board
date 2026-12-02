@@ -64,6 +64,9 @@ CREATE TABLE IF NOT EXISTS reading_documents (
   size INTEGER NOT NULL DEFAULT 0,
   uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS family_profiles (
+  number TEXT PRIMARY KEY, name TEXT NOT NULL, filed TEXT NOT NULL, inventors TEXT NOT NULL, tags TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS reader_fulltexts (
   item_key TEXT PRIMARY KEY,
   payload TEXT NOT NULL
@@ -164,6 +167,11 @@ def initialize_database() -> None:
         for table in ('patents', 'reading_items'):
             columns = {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}
             for field in ('folder_name', 'tags'):
+                if field not in columns:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
+        for table in ('patents', 'reading_items'):
+            columns = {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}
+            for field in ('main_draft', 'prior_draft', *(['family_number'] if table == 'reading_items' else [])):
                 if field not in columns:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
         fee_columns = {row[1] for row in conn.execute("PRAGMA table_info(fees)")}

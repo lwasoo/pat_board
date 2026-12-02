@@ -1,2 +1,1 @@
-PyMuPDF==1.26.6
-rapidocr-onnxruntime==1.4.4
+# The offline family board runs on Python 3.10+ with the bundled olefile reader.

@@ -10,6 +10,9 @@ import dashboard_storage as storage
 from dashboard_database import connect
 
 
+SECTIONS = ('前案','一年期定稿','公开版','授权版','审查','年费','其他资料')
+
+
 def resolve(root, relative):
     path = root
     for name in relative.split('/') if relative else []:
@@ -53,7 +56,7 @@ def listing(record_id, library, relative, search):
     root, title, record = inspect(record_id, library)
     directory = resolve(root, relative)
     # A fee folder is virtual until the first receipt is uploaded.
-    if relative != '年费' and relative and not directory.is_dir():
+    if relative not in SECTIONS and relative and not directory.is_dir():
         raise FileNotFoundError('目录已回收。')
     items = entries(root, directory, search)
     if not relative and record and search.casefold() in record['file_name'].casefold():
@@ -141,12 +144,20 @@ def handle_files(handler, method):
                 else:
                     root, _, record = inspect(record_id, library)
                     path = resolve(root, relative)
-                    if method == 'GET' and action == 'download' and relative:
+                    if method == 'GET' and action in ('download','preview') and relative:
+                        types = {'.pdf':'application/pdf','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.txt':'text/plain; charset=utf-8'}
+                        mime = types.get(path.suffix.lower()) if action == 'preview' else 'application/octet-stream'
+                        if not mime:
+                            raise ValueError('此格式可下载后打开。')
                         download = files.enter_context(path.open('rb'))
                     elif method == 'POST' and action in ('mkdir', 'upload'):
                         dest = resolve(root, '/'.join(filter(None, (relative, storage.safe_name(query.get('name',''))))))
-                        if not relative or relative == '年费':
+                        if not relative or relative in SECTIONS:
                             path.mkdir(parents=True, exist_ok=True)
+                        if upload and relative in ('前案', '一年期定稿') and dest.suffix.lower() not in ('.doc','.docx'):
+                            raise ValueError('前案与定稿请上传 Word 文档。')
+                        if upload and relative in ('公开版','授权版') and dest.suffix.lower() != '.pdf':
+                            raise ValueError('公开版和授权版请上传 PDF。')
                         add_entry(dest, upload)
                     elif method == 'DELETE' and action == 'original' and not relative:
                         if not record or docs.managed_path(record['object_path']).parent.name != query.get('version'):
@@ -165,8 +176,8 @@ def handle_files(handler, method):
                     response = {'path':relative}
             if download is not None:
                 handler.send_response(200)
-                handler.send_header("Content-Type", "application/octet-stream")
-                handler.send_header("Content-Disposition", "attachment; filename*=UTF-8''"+urllib.parse.quote(path.name))
+                handler.send_header("Content-Type", mime)
+                handler.send_header("Content-Disposition", ("inline" if action == 'preview' else "attachment")+"; filename*=UTF-8''"+urllib.parse.quote(path.name))
                 handler.send_header("Content-Length", str(os.fstat(download.fileno()).st_size))
                 handler.send_header("X-Content-Type-Options", "nosniff")
                 handler.end_headers()

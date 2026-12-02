@@ -1,25 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
-import os
 from pathlib import Path
 
 root = Path(SPECPATH)
-ocr_models = root / "ocr" / "tessdata"
-model_datas = [(str(ocr_models), "ocr/tessdata")] if ocr_models.is_dir() and os.environ.get("PATENT_EXTERNAL_OCR") != "1" else []
-
 a = Analysis(
     [str(root / "local_dashboard.py")],
     pathex=[str(root)],
-    binaries=collect_dynamic_libs('onnxruntime'),
+    binaries=[],
     datas=[
         (str(root / "static"), "static"),
-        (str(root / "third_party"), "third_party"),
-    ] + model_datas + collect_data_files('rapidocr_onnxruntime'),
+        (str(root / "third_party/word_ole/LICENSE.txt"), "third_party/word_ole"),
+    ],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=['pymupdf','fitz','rapidocr_onnxruntime','onnxruntime','numpy','cv2','PIL'],
     noarchive=False,
     optimize=0,
 )

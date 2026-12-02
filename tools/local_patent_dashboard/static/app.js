@@ -6,7 +6,7 @@ const state = {
   selectedFees: new Set(),
   expandedFeePatents: new Set(),
   patentFilters: { country: new Set(), type: new Set(), status: new Set() },
-  view: "overview",
+  view: new URLSearchParams(location.search).get("view")==="fees"?"fees":"overview",
   year: new Date().getFullYear(),
   deleteId: null,
 };
@@ -16,7 +16,6 @@ const meta = {
   ledger: ["专利台账", "Excel 批量导入、手动维护并按需批量导出。"],
   statistics: ["统计分析", "月度、季度、年度统计统一查看。"],
   fees: ["缴费管理", "管理年费和其他费用，自动提示临期及逾期。"],
-  notifications: ["消息通知", "把缴费临期和逾期事项推送到企业微信群。"],
 };
 const esc = (v = "") =>
   String(v).replace(
@@ -494,7 +493,7 @@ function feeDetailRows(group) {
           f.rawValue && String(f.rawValue) !== String(f.amount ?? "")
             ? esc(f.rawValue)
             : "";
-      return `<tr class="fee-detail-row"><td>${esc(f.feeRegion || "—")}</td><td>${esc(f.feeType)}</td><td class="${c}">${esc(f.dueDate || "—")}<span class="subline">${f.paidDate ? `缴费 ${esc(f.paidDate)}` : ""}</span></td><td>${amount || raw || "—"}${amount && raw ? `<span class="subline">原值 ${raw}</span>` : ""}</td><td>${statusBadge(s)}</td><td>${esc(f.note || "")}</td><td class="actions"><a href="/files.html?id=${f.patentId}&scope=ledger&path=年费">年费文件</a> <button data-fee-edit="${f.id}">编辑</button><button class="delete" data-fee-delete="${f.id}">删除</button></td></tr>`;
+      return `<tr class="fee-detail-row"><td>${esc(f.feeRegion || "—")}</td><td>${esc(f.feeType)}</td><td class="${c}">${esc(f.dueDate || "—")}<span class="subline">${f.paidDate ? `缴费 ${esc(f.paidDate)}` : ""}</span></td><td>${amount || raw || "—"}${amount && raw ? `<span class="subline">原值 ${raw}</span>` : ""}</td><td>${statusBadge(s)}</td><td>${esc(f.note || "")}</td><td class="actions"><a href="/reader.html?id=${f.patentId}&tab=年费">年费文件</a> <button data-fee-edit="${f.id}">编辑</button><button class="delete" data-fee-delete="${f.id}">删除</button></td></tr>`;
     })
     .join("");
 }
@@ -666,69 +665,6 @@ async function saveFee(e) {
   }
 }
 
-function renderNotificationStatus(n) {
-  const last = n.lastRun;
-  $("notificationStatus").innerHTML =
-    `<strong>${n.enabled ? "自动推送已启用" : "自动推送未启用"}</strong><div>Webhook：${n.webhookConfigured ? esc(n.webhookMasked) : "未配置"}</div><div>每日检查：${esc(n.scheduleTime || "09:00")}</div><div>最近运行：${last ? `${esc(last.runAt)} · ${last.status === "success" ? "成功" : "失败"}<br>${esc(last.message)}` : "尚未运行"}</div>`;
-}
-async function loadNotificationConfig() {
-  try {
-    const n = await api("/api/notifications");
-    $("notificationEnabled").checked = n.enabled;
-    $("notificationTime").value = n.scheduleTime || "09:00";
-    $("webhookUrl").value = "";
-    $("webhookUrl").placeholder = n.webhookConfigured
-      ? `已保存 ${n.webhookMasked}；留空表示不修改`
-      : "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...";
-    renderNotificationStatus(n);
-  } catch (err) {
-    $("notificationError").textContent = err.message;
-  }
-}
-async function saveNotification(e) {
-  e.preventDefault();
-  $("notificationError").textContent = "";
-  try {
-    const result = await api("/api/notifications/config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        enabled: $("notificationEnabled").checked,
-        scheduleTime: $("notificationTime").value,
-        webhook: $("webhookUrl").value.trim(),
-      }),
-    });
-    $("webhookUrl").value = "";
-    renderNotificationStatus(result);
-    toast(result.message || "通知设置已保存");
-  } catch (err) {
-    $("notificationError").textContent = err.message;
-  }
-}
-async function testNotification() {
-  try {
-    $("notificationError").textContent = "";
-    const result = await api("/api/notifications/test", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ webhook: $("webhookUrl").value.trim() }),
-    });
-    toast(result.message);
-  } catch (err) {
-    $("notificationError").textContent = err.message;
-  }
-}
-async function runNotification() {
-  try {
-    $("notificationError").textContent = "";
-    const result = await api("/api/notifications/run", { method: "POST" });
-    toast(result.message);
-    await loadNotificationConfig();
-  } catch (err) {
-    $("notificationError").textContent = err.message;
-  }
-}
-
 function switchView(name) {
   state.view = name;
   document
@@ -745,7 +681,6 @@ function switchView(name) {
   if (name === "ledger") renderLedger();
   if (name === "statistics") renderStatsControls();
   if (name === "fees") renderFees();
-  if (name === "notifications") loadNotificationConfig();
 }
 const patentFields = [
   "applicationNumber",
@@ -875,9 +810,6 @@ $("feeRegionFilter").onchange = renderFees;
 $("feeStatusFilter").onchange = renderFees;
 $("statsMode").onchange = renderStatsControls;
 $("statsPeriod").onchange = renderStatistics;
-$("notificationForm").onsubmit = saveNotification;
-$("testNotificationBtn").onclick = testNotification;
-$("runNotificationBtn").onclick = runNotification;
 $("shutdownBtn").onclick = async () => {
   if (!confirm("停止本地看板服务？需要使用时可再次双击桌面图标。")) return;
   try {

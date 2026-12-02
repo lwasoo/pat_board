@@ -6,7 +6,6 @@ import zipfile
 import xml.etree.ElementTree as ET
 import mimetypes
 import sqlite3
-import subprocess
 import sys
 import threading
 import time
@@ -22,16 +21,12 @@ from dashboard_database import (
     SELECT_SQL, connect, initialize_database, upsert_patent, upsert_imported_fee,
 )
 from dashboard_excel import build_xlsx, parse_import_xlsx
-from dashboard_notifications import (
-    normalized_notification_config, configure_notification_task,
-    save_notification_config, notification_status, load_notification_config,
-    validate_wecom_webhook, send_wecom_markdown, run_due_notifications,
-)
 from dashboard_validation import clean_text, normalized_patent
+from dashboard_families import handle_family
 from dashboard_file_lab import handle_files
 from dashboard_document_routes import DocumentRoutes
 from dashboard_reader_routes import ReaderRoutes
-from dashboard_documents import remove_managed_document, capabilities
+from dashboard_documents import remove_managed_document
 
 
 class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
@@ -71,6 +66,8 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
         return urllib.parse.urlsplit(self.path)
 
     def do_GET(self):
+        if handle_family(self, "GET"):
+            return
         if handle_files(self, "GET"):
             return
         if self.handle_reader_route("GET"):
@@ -110,11 +107,13 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
                 FROM fees f JOIN patents p ON p.id=f.patent_id
                 ORDER BY CASE f.status WHEN '已逾期' THEN 0 WHEN '待缴费' THEN 1 ELSE 2 END, f.due_date, f.id""")]
             return self.json_response({"fees": rows})
-        if route.path == "/api/notifications":
-            return self.json_response(notification_status())
+        if route.path.startswith("/api/notifications"):
+            return self.json_response({"error":"离线版已停用推送。"}, 410)
         return self.send_static(route.path)
 
     def do_POST(self):
+        if handle_family(self, "POST"):
+            return
         if handle_files(self, "POST"):
             return
         if self.handle_reader_route("POST"):
@@ -123,19 +122,6 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
             return
         route = self.route()
         try:
-            if route.path == "/api/notifications/config":
-                config = normalized_notification_config(self.read_json())
-                task = configure_notification_task(config["enabled"], config["scheduleTime"])
-                save_notification_config(config)
-                return self.json_response({**notification_status(), **task})
-            if route.path == "/api/notifications/test":
-                payload = self.read_json()
-                config = load_notification_config()
-                webhook = validate_wecom_webhook(payload.get("webhook") or config.get("webhook", ""))
-                send_wecom_markdown(webhook, "## 企业专利统计看板\n> 企业微信提醒配置成功。")
-                return self.json_response({"sent": True, "message": "测试消息已发送。"})
-            if route.path == "/api/notifications/run":
-                return self.json_response(run_due_notifications())
             if route.path == "/api/patents/import":
                 payload = self.read_json()
                 rows = payload.get("rows") if isinstance(payload.get("rows"), list) else []
@@ -348,27 +334,16 @@ def existing_server(url: str) -> bool:
 
 
 def main() -> None:
-    if "--check-drawing-model" in sys.argv:
-        import pymupdf
-        from dashboard_drawing_model import neural_labels
-        with pymupdf.open() as sample:
-            page = sample.new_page(width=320, height=160)
-            page.insert_text((120, 80), '116B', fontsize=24)
-            labels = neural_labels(page.get_pixmap(matrix=pymupdf.Matrix(2, 2)))
-        raise SystemExit(0 if any(label['text'] == '116B' for label in labels) else 1)
     if "--check-runtime" in sys.argv:
-        ready = capabilities()
-        raise SystemExit(0 if ready["pdf"] and ready["ocr"] else 1)
+        from dashboard_word import paragraphs
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            sample = Path(directory)/'校验.docx'
+            with zipfile.ZipFile(sample,'w') as archive:
+                archive.writestr('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>稿件</w:t></w:r></w:p></w:body></w:document>')
+            raise SystemExit(0 if paragraphs(sample)==['稿件'] and (settings.STATIC_DIR/'dossier-common.js').is_file() else 1)
     if "--check-reminders" in sys.argv:
-        initialize_database()
-        try:
-            result = run_due_notifications()
-            if "--quiet" not in sys.argv:
-                print(result["message"])
-        except Exception as exc:
-            if "--quiet" not in sys.argv:
-                print(f"提醒检查失败：{exc}", file=sys.stderr)
-            raise SystemExit(1)
         return
     config = load_config()
     url = server_url(config)
@@ -376,12 +351,6 @@ def main() -> None:
         webbrowser.open(url)
         return
     initialize_database()
-    notification_config = load_notification_config()
-    if notification_config.get("enabled"):
-        try:
-            configure_notification_task(True, notification_config.get("scheduleTime", "09:00"))
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
     try:
         server = ThreadingHTTPServer((config["host"], config["port"]), PatentHandler)
     except OSError as exc:

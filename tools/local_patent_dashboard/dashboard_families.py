@@ -1,0 +1,144 @@
+"""Local family register, manuscript selection and text comparison."""
+import json
+import sqlite3
+import urllib.parse
+import zipfile
+from xml.etree.ElementTree import ParseError
+from dashboard_excel import xlsx_matrices
+from contextlib import closing
+
+from dashboard_database import connect, upsert_patent
+from dashboard_file_lab import inspect, resolve, entries
+from dashboard_local_items import keyword_list
+from dashboard_word import changes, paragraphs
+
+
+def members(conn):
+    return [dict(row) for row in conn.execute("""
+        SELECT id,'ledger' scope,coalesce(nullif(family_number,''),application_number) family,
+               family_name familyName,title,application_number number,publication_number publication,
+               application_date filed,inventors,legal_status status,tags FROM patents
+        UNION ALL SELECT id,'library',coalesce(nullif(family_number,''),'未归档文献'),'未归档文献',
+               title,publication_number,publication_number,'','','',tags FROM reading_items
+        ORDER BY filed,number""")]
+
+
+def catalog(conn):
+    families = {}
+    for member in members(conn):
+        key = member['family']
+        family = families.setdefault(key,dict(number=key,name=member['familyName'] or member['title'],
+                                              filed='',inventors='',tags='',members=[]))
+        family['members'].append(member)
+        if not family['filed']:
+            family['filed'] = member['filed']
+        names = list(dict.fromkeys((family['inventors']+' '+(member['inventors'] or '')).split()))
+        family['inventors'] = ' '.join(names)
+    for row in conn.execute('SELECT * FROM family_profiles'):
+        family = families.setdefault(row['number'],{'members':[]})
+        for key in row.keys():
+            family[key] = row[key] or family.get(key,'')
+    return sorted(families.values(),key=lambda f:(f['filed'],f['number']),reverse=True)
+
+
+def word_files(member):
+    root,_,_ = inspect(member['id'], member['scope']=='library')
+    result=[]
+    for role in ('前案','一年期定稿'):
+        directory=resolve(root,role)
+        if not directory.is_dir():
+            continue
+        for entry in entries(root,directory,'.doc'):
+            if entry['folder'] or entry['name'].startswith('~$') or not entry['name'].lower().endswith(('.doc','.docx')):
+                continue
+            result.append(dict(scope=member['scope'],id=member['id'],path=entry['path'],role=role,
+                               label=f"{member['number']} · {entry['path']}"))
+    return result
+
+
+def manuscript(record_id, scope, name):
+    root,_,_ = inspect(record_id,scope=='library')
+    return paragraphs(resolve(root,name))
+
+
+def handle_family(handler, method):
+    route=handler.route()
+    if route.path != '/api/family':
+        return False
+    q=dict(urllib.parse.parse_qsl(route.query))
+    try:
+        op=q.get('action','')
+        scope=q.get('scope','ledger')
+        if scope not in ('library','ledger'):
+            raise ValueError('记录类型无效。')
+        record_id=int(q.get('id',0))
+        table='reading_items' if scope=='library' else 'patents'
+        with closing(connect()) as conn, conn:
+            if method=='GET' and not op:
+                data={'families':catalog(conn)}
+            elif method=='POST' and op=='profile':
+                body=handler.read_json()
+                number=body['number'].strip()
+                if not number or not body['name'].strip():
+                    raise ValueError('请填写家族编号和简要名称。')
+                conn.execute('INSERT INTO family_profiles VALUES(?,?,?,?,?) ON CONFLICT(number) DO UPDATE SET name=excluded.name,filed=excluded.filed,inventors=excluded.inventors,tags=excluded.tags',
+                             (number,body['name'].strip(),body['filed'],body['inventors'].strip(),keyword_list(body['tags'])))
+                data={'number':number}
+            elif method=='POST' and op=='member':
+                body=handler.read_json()
+                conn.execute('BEGIN IMMEDIATE')
+                if conn.execute('SELECT id FROM patents WHERE application_number=?',(body['applicationNumber'].strip(),)).fetchone():
+                    raise ValueError('该申请号已存在。')
+                data={'id':upsert_patent(conn,body)}
+            elif method=='POST' and op=='move':
+                family=handler.read_json()['family']
+                if not any(f['number']==family for f in catalog(conn)):
+                    raise ValueError('请选择已有家族。')
+                conn.execute(f'UPDATE {table} SET family_number=? WHERE id=?',(family,record_id))
+                data={'family':family}
+            elif method=='GET' and op=='sheet':
+                root,_,_=inspect(record_id,scope=='library')
+                path=resolve(root,q['path'])
+                if path.suffix.lower()!='.xlsx' or path.stat().st_size>10*1024*1024:
+                    raise ValueError('表格预览支持 10 MB 以内的 XLSX。')
+                with zipfile.ZipFile(path) as archive:
+                    if sum(i.file_size for i in archive.infolist())>64*1024*1024:
+                        raise ValueError('表格展开后过大，请下载查看。')
+                data={'sheets':{name:[r[:40] for r in rows[:200]] for name,rows in xlsx_matrices(path.read_bytes()).items()}}
+            elif method=='GET' and op=='word':
+                data={'paragraphs':manuscript(record_id,scope,q['path'])}
+            elif op in ('drafts','select','compare'):
+                all_members=members(conn)
+                current=next((m for m in all_members if m['scope']==scope and m['id']==record_id),None)
+                if not current:
+                    raise ValueError('专利记录不存在。')
+                files=[file for m in all_members if m['family']==current['family'] for file in word_files(m)]
+                mains=[f for f in files if f['scope']==scope and f['id']==record_id and f['role']=='一年期定稿']
+                main,prior=conn.execute(f'SELECT main_draft,prior_draft FROM {table} WHERE id=?',(record_id,)).fetchone()
+                def identity(f):
+                    return [f['scope'],f['id'],f['path']]
+                if op=='select' and method=='POST':
+                    body=handler.read_json()
+                    main,previous=body['main'],body['prior']
+                    if main and main not in [f['path'] for f in mains] or previous and previous not in [identity(f) for f in files]:
+                        raise ValueError('文件已变更，请刷新。')
+                    prior=json.dumps(previous)
+                    conn.execute(f'UPDATE {table} SET main_draft=?,prior_draft=? WHERE id=?',(main,prior,record_id))
+                elif method!='GET' or op=='select':
+                    raise ValueError('请求方式错误。')
+                primary=next((f for f in mains if f['path']==main),mains[0] if len(mains)==1 else None)
+                prior_key=json.loads(prior) if prior else None
+                baseline=next((f for f in files if identity(f)==prior_key and f!=primary),None)
+                if op=='compare':
+                    if not primary or not baseline:
+                        raise ValueError('请选择一年期主稿和前案。')
+                    data={'changes':changes(manuscript(baseline['id'],baseline['scope'],baseline['path']),
+                                            manuscript(record_id,scope,primary['path']))}
+                else:
+                    data={'main':primary,'prior':baseline,'mains':mains,'files':files,'member':current}
+            else:
+                raise ValueError('未知操作。')
+        handler.json_response(data)
+    except (KeyError,ValueError,TypeError,OSError,sqlite3.Error,zipfile.BadZipFile,ParseError) as exc:
+        handler.json_response({'error':str(exc)},400)
+    return True

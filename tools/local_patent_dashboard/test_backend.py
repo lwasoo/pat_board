@@ -82,12 +82,9 @@ class BackendTests(unittest.TestCase):
                 with zipfile.ZipFile(io.BytesIO(data)) as workbook:
                     self.assertIsNone(workbook.testzip())
                     self.assertIn('xl/workbook.xml', workbook.namelist())
-        self.assertFalse(self.request('/api/notifications')['enabled'])
-        result = self.request('/api/notifications/config', 'POST', {
-            'enabled': False, 'scheduleTime': '17:30',
-        })
-        self.assertFalse(result['enabled'])
-        self.assertEqual(self.request('/api/notifications')['scheduleTime'], '17:30')
+        with self.assertRaises(urllib.error.HTTPError) as response:
+            self.request('/api/notifications')
+        self.assertEqual(response.exception.code, 410)
 
     def test_database_reinitialization_preserves_data(self):
         self.request('/api/patents', 'POST', {

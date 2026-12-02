@@ -25,7 +25,7 @@ try {
     if (-not $Python) {
         throw "未找到随源码附带的 .build-python\python.exe。请完整解压 source-offline 源码依赖包。"
     }
-    & $Python -c "import sys,struct,importlib.util; sys.exit(0 if sys.version_info >= (3,10) and struct.calcsize('P') == 8 and all(importlib.util.find_spec(name) for name in ('PyInstaller','pymupdf')) else 1)"
+    & $Python -c "import sys,struct,importlib.util; sys.exit(0 if sys.version_info >= (3,10) and struct.calcsize('P') == 8 and importlib.util.find_spec('PyInstaller') else 1)"
     if ($LASTEXITCODE -ne 0) {
         throw "编译依赖缺失。请完整解压 source-offline 源码依赖包，保留 .build-python 和 ocr 目录。"
     }
@@ -41,11 +41,11 @@ try {
         Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $outputExe } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 1
     }
-    $arguments = @("tools/local_patent_dashboard/build_windows.py")
+    $arguments = @("tools/local_patent_dashboard/build_windows.py","--family-board")
     if ($TesseractExe) { $arguments += @("--tesseract", $TesseractExe) }
     & $Python @arguments
     if ($LASTEXITCODE -ne 0) { throw "离线构建失败，请查看上方错误信息。" }
-    Write-Host "编译完成。打开 outputs\单机版专利看板，直接双击 EXE；保留 ocr 文件夹。" -ForegroundColor Green
+    Write-Host "编译完成。打开 outputs\单机版专利看板，直接双击 EXE。" -ForegroundColor Green
 } catch {
     Write-Host ("打包失败：" + $_.Exception.Message) -ForegroundColor Red
     $buildExit = 1

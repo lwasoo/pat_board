@@ -262,14 +262,31 @@ def build(explicit=None, output=None, *, portable_zip=False):
     print(f'输出目录：{target}\n直接双击 EXE；保留 ocr 文件夹。')
 
 
+def build_family_board():
+    target = REPO/'outputs/单机版专利看板'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.family-build-', dir=target.parent) as temporary:
+        stage = Path(temporary)
+        bundle = stage/'bundle'
+        subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
+                        '--distpath', str(bundle), '--workpath', str(stage/'work'),
+                        str(next(ROOT.glob('*.spec')))], cwd=REPO, check=True)
+        subprocess.run([str(bundle/APP_EXE),'--check-runtime'],check=True,timeout=90)
+        publish_bundle(bundle,target)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--family-board',action='store_true')
     parser.add_argument('--find-tesseract',action='store_true')
     parser.add_argument('--tesseract')
     parser.add_argument('--output')
     parser.add_argument('--portable-zip', action='store_true', help='生成含启动 BAT 的分发 ZIP')
     args = parser.parse_args()
     try:
+        if args.family_board:
+            build_family_board()
+            return 0
         if args.find_tesseract:
             executable = find_runtime(args.tesseract)
             if executable:

@@ -1,116 +1,21 @@
-name: Windows offline source kit
-
+name: Windows offline family board
 on:
   push:
     branches: [trial/patent-reader]
-    paths:
-      - '.github/workflows/windows-portable.yml'
-      - 'tools/local_patent_dashboard/**'
-      - 'build.bat'
-      - 'build.ps1'
-      - 'restore_build_deps.ps1'
-
+    paths: ['tools/local_patent_dashboard/**', 'build.ps1', 'build.bat', '.github/workflows/windows-portable.yml']
 permissions:
-  contents: write
-
-concurrency:
-  group: offline-dependencies-${{ github.ref }}
-  cancel-in-progress: false
-
+  contents: read
 jobs:
   build:
     runs-on: windows-2025
-    timeout-minutes: 20
-    env:
-      PYTHONUTF8: '1'
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Restore repository dependencies and verify the Windows executable
+        shell: powershell
+        run: .\build.ps1 -NoPause
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          persist-credentials: true
-
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: '3.11'
-          architecture: x64
-          cache: pip
-          cache-dependency-path: |
-            tools/local_patent_dashboard/build-requirements.txt
-            tools/local_patent_dashboard/requirements.txt
-
-      - name: Prepare build dependencies
-        shell: pwsh
-        run: python -m pip install -r tools/local_patent_dashboard/build-requirements.txt
-
-      - name: Download and check the OCR installer
-        shell: pwsh
-        run: |
-          $installer = Join-Path $env:RUNNER_TEMP 'tesseract-setup.exe'
-          $messages = @(python tools/local_patent_dashboard/ocr_installer.py --download $installer 2>&1)
-          $downloadExit = $LASTEXITCODE
-          $messages | ForEach-Object { Write-Output "$_" }
-          if ($downloadExit -ne 0) {
-            $detail = $messages | Select-Object -Last 1
-            Write-Output "::error::OCR installer preparation failed (exit $downloadExit). $detail"
-            exit 1
-          }
-
-      - name: Unpack the OCR runtime
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          $installer = Join-Path $env:RUNNER_TEMP 'tesseract-setup.exe'
-          $ocrRoot = Join-Path $env:RUNNER_TEMP 'patent-tesseract'
-          # Extract the runtime without executing the installer or copying its plugins.
-          $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
-          $extractor = if ($sevenZip) { $sevenZip.Source } else { Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
-          if (-not (Test-Path -LiteralPath $extractor -PathType Leaf)) {
-            Write-Output '::error::7-Zip executable missing on the Windows runner.'
-            exit 1
-          }
-          & $extractor x -y "-o$ocrRoot" '-x!$PLUGINSDIR' $installer
-          $extractExit = $LASTEXITCODE
-          $engine = Join-Path $ocrRoot 'tesseract.exe'
-          # 7-Zip can report a warning for the outer signed PE header while
-          # extracting the inner NSIS archive successfully. The build also
-          # loads the extracted engine and performs real OCR before upload.
-          if ($extractExit -gt 1 -or -not (Test-Path -LiteralPath $engine -PathType Leaf)) {
-            Write-Output "::error::Could not extract the Tesseract runtime (7-Zip exit $extractExit)."
-            exit 1
-          }
-          "PATENT_CI_TESSERACT=$engine" >> $env:GITHUB_ENV
-          exit 0
-
-      - name: Download and check the OCR models
-        shell: pwsh
-        run: python tools/local_patent_dashboard/setup_ocr.py
-
-      - name: Build and verify offline source kit
-        shell: pwsh
-        run: |
-          $messages = @(python -u tools/local_patent_dashboard/build_source_kit.py --tesseract "$env:PATENT_CI_TESSERACT" 2>&1)
-          $buildExit = $LASTEXITCODE
-          $messages | ForEach-Object { Write-Output "$_" }
-          if ($buildExit -ne 0) {
-            $detail = ($messages | Select-Object -Last 12) -join ' | '
-            Write-Output "::error::Offline source kit failed (exit $buildExit). $detail"
-            exit 1
-          }
-
-      - name: Upload sources and offline build dependencies
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          path: outputs/patent-dashboard-source-offline-windows-x64.zip
-          archive: false
+          name: patent-family-board-windows-x64
+          path: outputs/单机版专利看板/*.exe
           if-no-files-found: error
-
-      - name: Commit build dependencies to this branch
-        shell: pwsh
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .offline-build
-          git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) { exit 0 }
-          git commit -m "Vendor verified Windows offline build dependencies"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          git push origin HEAD:trial/patent-reader

@@ -1,71 +1,87 @@
-const $ = id => document.getElementById(id);
-const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let items = [];
-async function api(path, options = {}) {
-  const response = await fetch(path, options);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || '请求失败');
-  return data;
+let families=[], family;
+const selected=params.get('family');
+function render(){
+  const term=el('search').value.trim().toLowerCase();
+  const display=family?family.members:families;
+  const headers=family?['专利名称','申请号 / 公开号','申请日','发明人','状态','标签']:['家族编号','简要名称','最早申请日','发明人','成员数','标签'];
+  el('head').innerHTML='<tr>'+headers.map(t=>'<th>'+t+'</th>').join('')+'</tr>';
+  const rows=display.filter(r=>[r.number,r.name,r.title,r.publication,r.inventors,r.tags,...(r.members||[]).map(m=>[m.title,m.number,m.tags].join(' '))].join(' ').toLowerCase().includes(term));
+  el('rows').innerHTML=rows.map(r=>{
+    const href=family?'/reader.html?'+qs({id:r.id,library:Number(r.scope==='library')}):'/?'+qs({family:r.number});
+    const link=t=>'<a href="'+escapeText(href)+'">'+escapeText(t)+'</a>';
+    const cells=family?[link(r.title),escapeText([r.number,r.publication].filter(Boolean).join(' / '))]:[link(r.number),link(r.name)];
+    cells.push(escapeText(r.filed||'—'),escapeText(r.inventors||'—'),family?escapeText(r.status||'—'):r.members.length,badges(r.tags));
+    return '<tr>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+  }).join('') || '<tr><td colspan="6">暂无匹配记录</td></tr>';
 }
-function itemUrl(item) {
-  return `/reader.html?id=${item.id}${item.scope === 'library' ? '&library=1' : ''}`;
-}
-function render() {
-  const search = $('librarySearch').value.trim().toLowerCase();
-  const matches = items.filter(item => [item.title, item.publicationNumber, item.fileName, item.tags].join(' ').toLowerCase().includes(search));
-  $('libraryItems').innerHTML = matches.map(item => `<article class="library-card"><p class="muted">${esc(item.publicationNumber || '本地 PDF')}</p><h2><a href="${itemUrl(item)}">${esc(item.title)}</a></h2>${(item.tags || '').split('，').filter(Boolean).map(t=>'<span class="tag">'+esc(t)+'</span> ').join('')}<p class="muted">${esc(item.fileName || '打开阅读或上传 PDF')}</p><footer><a class="button" href="/files.html?id=${item.id}&scope=${item.scope}">文件实验室</a><a class="button primary" href="${itemUrl(item)}">打开阅读</a>${item.scope === 'library' ? `<button data-remove="${item.id}">删除</button>` : ''}</footer></article>`).join('') || '<div class="empty library-empty"><strong>暂无匹配文献</strong>添加公开号或上传专利 PDF，开始阅读。</div>';
-  $('libraryItems').querySelectorAll('[data-remove]').forEach(button => {
-    button.onclick = async () => {
-      if (!confirm('删除这条文献及本机保存的文件和全文？')) return;
-      try {
-        await api('/api/reader/items?id=' + button.dataset.remove, {method: 'DELETE'});
-        await load();
-      } catch (error) { $('libraryStatus').textContent = error.message; }
-    };
-  });
-}
-async function load() {
-  items = (await api('/api/reader/items')).items;
-  $('libraryStatus').textContent = `${items.length} 篇文献`;
+async function load(){
+  families=(await json('/api/family')).families;family=families.find(f=>f.number===selected);
+  el('back').hidden=!family;el('archive').hidden=!family;el('edit').hidden=!family;el('add').textContent=family?'添加专利':'新建家族';
+  el('title').textContent=family?family.name:'专利家族';
+  el('summary').textContent=family?'家族 '+family.number+' · '+family.members.length+' 项专利':families.length+' 个家族';
   render();
 }
-$('librarySearch').oninput = render;
-$('addNumber').onclick = () => { $('addError').textContent = ''; $('addDialog').showModal(); };
-$('closeAdd').onclick = () => $('addDialog').close();
-$('addForm').onsubmit = async event => {
-  event.preventDefault();
-  $('createItem').disabled = true;
-  try {
-    const {item} = await api('/api/reader/items', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({title: $('newTitle').value, publicationNumber: $('newNumber').value})});
-    location.href = itemUrl({...item, scope: 'library'});
-  } catch (error) { $('addError').textContent = error.message; }
-  finally { $('createItem').disabled = false; }
+function profile(f){
+  editForm(f?'编辑家族':'新建家族',[['number','家族编号',f?.number,'text',true,!!f],['name','简要名称',f?.name,'text',true],['filed','申请日',f?.filed,'date'],['inventors','发明人',f?.inventors],...tagFields(f?.tags)],async data=>{
+    if(!f && families.some(row=>row.number===data.number.trim()))throw new Error('家族编号已存在。');
+    await json('/api/family?action=profile',bodyOptions({...data,tags:readTags(data)}));location.href='/?'+qs({family:data.number.trim()});
+  });
+}
+el('edit').onclick=()=>profile(family);
+el('add').onclick=()=>{
+  if(!family)return profile(null);
+  editForm('添加家族专利',[['applicationNumber','申请号','','text',true],['title','专利名称','','text',true],['applicationDate','申请日','','date'],['inventors','发明人',family.inventors]],async data=>{
+    await json('/api/family?action=member',bodyOptions({...data,familyNumber:family.number,familyName:family.name}));await load();
+  });
 };
-$('addPdf').onclick = () => $('libraryPdf').click();
-$('libraryPdf').onchange = async () => {
-  const file = $('libraryPdf').files[0];
-  if (!file) return;
-  if (file.size > 50 * 1024 * 1024) { $('libraryStatus').textContent = 'PDF 最大 50 MB'; return; }
-  $('addPdf').disabled = true;
-  $('libraryStatus').textContent = '正在保存 PDF…';
-  try {
-    const {item} = await api('/api/reader/items', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({title: file.name.replace(/\.pdf$/i, '')})});
-    await api('/api/reader/document?id=' + item.id + '&filename=' + encodeURIComponent(file.name), {method: 'POST', headers: {'Content-Type': 'application/pdf'}, body: file});
-    location.href = itemUrl({...item, scope: 'library'});
-  } catch (error) { await load(); $('libraryStatus').textContent = error.message; }
-  finally { $('addPdf').disabled = false; $('libraryPdf').value = ''; }
+el('excel').onclick=()=>el('sheet').click();
+el('sheet').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file)return;
+  try{const r=await json('/api/patents/excel',{method:'POST',body:file});await load();el('msg').textContent='已导入 '+r.imported+' 项专利。';}catch(error){message(error);}
 };
-load().catch(error => { $('libraryStatus').textContent = error.message; });
+el('exit').onclick=async()=>{if(confirm('退出本机看板？')){await json('/api/shutdown',{method:'POST'});el('msg').textContent='已退出';}};
+el('search').oninput=render;load().catch(message);
 
-$('libraryShutdown').onclick = async () => {
-  if (!confirm('退出专利看板并停止本机服务？')) return;
-  try {
-    await api('/api/shutdown', {method: 'POST'});
-    $('libraryStatus').textContent = '本机服务已停止，可以关闭此页面。';
-    document.querySelectorAll('button').forEach(button => { button.disabled = true; });
-  } catch (error) { $('libraryStatus').textContent = error.message; }
+el('archive').onclick=()=>el('batch').click();
+el('dismiss').onclick=()=>el('archiveDialog').close();
+el('batch').onchange=event=>{
+  const chosen=[...event.target.files];event.target.value='';if(!chosen.length)return;
+  const assignments=el('assignments');assignments.replaceChildren();
+  const jobs=chosen.map(file=>{
+    const name=file.name, upper=name.toUpperCase();
+    const dates=name.match(/20\d{6}/g)||[];
+    const matches=family.members.filter(m=>(m.publication && upper.includes(m.publication.toUpperCase())) ||
+      (m.number && upper.includes(m.number.toUpperCase())) || (dates.length && m.filed?.replaceAll('-','')===dates.at(-1)));
+    let role='';
+    if(/\.(doc|docx)$/i.test(name))role=dates.length>=3?'一年期定稿':dates.length?'前案':'';
+    if(/\.pdf$/i.test(name)){
+      if(/(?:CN|US)\s*\d+\s*A\d?\b/i.test(name))role='公开版';
+      else if(/(?:CN|US)\s*\d+\s*[BU]\d?\b/i.test(name))role='授权版';
+      else if(/通知|审查|restriction|election|office.action/i.test(name))role='审查';
+      else if(/缴费|年费|receipt/i.test(name))role='年费';
+    }
+    const row=document.createElement('div');row.className='assignment';
+    const label=document.createElement('span');label.textContent=name;
+    const member=document.createElement('select');member.setAttribute('aria-label',name+' 所属专利');member.add(new Option('选择专利',''));
+    family.members.forEach((m,i)=>member.add(new Option(m.number+' · '+m.title,String(i),false,matches.length===1 && matches[0]===m)));
+    const category=document.createElement('select');category.setAttribute('aria-label',name+' 归档目录');category.add(new Option('选择目录',''));
+    for(const r of ['前案','一年期定稿','公开版','授权版','审查','年费','其他资料'])category.add(new Option(r,r,false,role===r));
+    row.append(label,member,category);assignments.append(row);
+    return {file,member,category,row};
+  });
+  el('archiveStatus').textContent='';el('archiveDialog').showModal();
+  el('store').onclick=async()=>{
+    let count=0;
+    el('store').disabled=el('dismiss').disabled=true;
+    try{
+      for(const j of jobs){
+        if(j.row.hidden || !j.member.value || !j.category.value)continue;
+        const m=family.members[Number(j.member.value)],url='/api/files?'+qs({id:m.id,scope:m.scope,path:j.category.value,action:'upload',name:j.file.name});
+        await json(url,{method:'POST',body:j.file});
+        j.row.hidden=true;count++;
+      }
+      el('archiveStatus').textContent='本次已归档 '+count+' 个文件。';
+    }catch(error){el('archiveStatus').textContent='已归档 '+count+' 个。'+error.message;}
+    finally{el('store').disabled=el('dismiss').disabled=false;}
+  };
 };
-
-window.addEventListener('pageshow', event => {
-  if (event.persisted) load().catch(error => { $('libraryStatus').textContent = error.message; });
-});

@@ -10,13 +10,13 @@
   <header class="topbar">
     <div class="brand"><span class="logo">IP</span><div><strong>企业专利</strong><small>本机数据库</small></div></div>
     <nav id="nav">
-      <a class="button-link" href="/">专利阅读</a>
+      <a class="button-link" href="/">专利家族</a>
       <button class="active" data-view="overview">统计总览</button>
       <button data-view="families">专利族</button>
       <button data-view="ledger">专利台账</button>
       <button data-view="statistics">统计分析</button>
       <button data-view="fees">缴费管理</button>
-      <button data-view="notifications">消息通知</button>
+
     </nav>
     <div class="local-pill"><i></i> 本机运行</div>
     <button class="shutdown" id="shutdownBtn" title="停止本地服务">退出</button>
@@ -60,20 +60,6 @@
       <article class="panel"><div class="panel-head"><div><h2>缴费台账</h2><p>按专利一行归并显示，展开后查看各国家和费用项目</p></div><div class="import-actions"><button class="danger" id="feeBatchDeleteBtn">批量删除</button><button class="primary" id="addFeeBtn">＋ 新增缴费</button></div></div><div class="filters"><select id="feeRegionFilter"><option value="">全部国家/地区</option></select><select id="feeStatusFilter"><option value="">全部状态</option><option>待缴费</option><option>已缴费</option><option>费用记录</option><option>已逾期</option><option>无需缴费</option></select></div><p class="selection-hint" id="feeSelectionHint"></p><div id="feesTable"></div></article>
     </section>
 
-    <section id="notificationsView" class="view">
-      <div class="notify-layout">
-        <article class="panel"><div class="panel-head"><div><h2>企业微信提醒</h2><p>到期前 90 天、30 天、7 天、当天及逾期时分级推送</p></div></div>
-          <form id="notificationForm" class="notify-form">
-            <label>群机器人 Webhook<input type="password" id="webhookUrl" autocomplete="off" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."></label>
-            <label>每天检查时间<input type="time" id="notificationTime" value="09:00" required></label>
-            <label class="toggle-line"><input type="checkbox" id="notificationEnabled">启用每日自动推送</label>
-            <div class="notify-actions"><button type="submit" class="primary">保存设置</button><button type="button" class="secondary" id="testNotificationBtn">发送测试消息</button><button type="button" class="secondary" id="runNotificationBtn">立即检查并推送</button></div>
-            <p class="error" id="notificationError"></p>
-          </form>
-        </article>
-        <article class="panel"><div class="panel-head"><div><h2>运行状态</h2><p>Webhook 只保存在本机 data 目录</p></div></div><div id="notificationStatus" class="notify-status">正在读取…</div><p class="notify-note">自动推送由 Windows 定时任务执行。到点时电脑需要开机并登录，且能够访问企业微信。Webhook 相当于群机器人的发送密码，请勿转发或放入 Excel。<br><a href="https://developer.work.weixin.qq.com/document/path/91770" target="_blank" rel="noreferrer">查看企业微信机器人说明</a></p></article>
-      </div>
-    </section>
   </main>
 
   <dialog id="patentDialog" class="case-dialog">
