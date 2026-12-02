@@ -37,6 +37,8 @@ def update_tags(item_id, library, payload):
         name = ' '.join(part.split())
         if name:
             names.setdefault(name.casefold(), name)
+    if len(names) > 5:
+        raise ValueError('每篇专利最多保存 5 个关键词，请删除多余的关键词。')
     tags = '，'.join(names.values())
     table = 'reading_items' if library else 'patents'
     with closing(connect()) as conn, conn:

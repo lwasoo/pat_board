@@ -37,9 +37,16 @@ def main():
             assert 'library=1' in page.url
             tagged_reader = page.url
             page.locator('#editTags').click()
-            page.locator('#tagsInput').fill('磁性元件，LLC 变换器, llc 变换器')
+            fields = page.locator('#tagFields textarea')
+            expect(fields).to_have_count(5)
+            for index, keyword in enumerate(['磁性元件', 'LLC 变换器', '电感', '控制', '磁芯，绕组']):
+                fields.nth(index).fill(keyword)
             page.locator('#saveTags').click()
-            expect(page.locator('#keywords .tag')).to_have_count(2)
+            expect(page.locator('#tagsError')).to_contain_text('最多保存 5 个')
+            fields.nth(4).fill('磁芯')
+
+            page.locator('#saveTags').click()
+            expect(page.locator('#keywords .tag')).to_have_count(5)
             page.reload()
             expect(page.locator('#keywords')).to_contain_text('LLC 变换器')
             page.goto(harness.base)
@@ -48,9 +55,19 @@ def main():
             page.goto(harness.base+'/files.html')
             page.locator('#search').fill('磁性元件')
             expect(page.locator('#items .file-row')).to_have_count(1)
+            with closing(connect()) as conn, conn:
+                record = conn.execute('SELECT id,tags FROM reading_items').fetchone()
+                legacy = record['tags']+'，旧版第六个词'
+                conn.execute('UPDATE reading_items SET tags=? WHERE id=?', (legacy, record['id']))
+            rejected = page.request.patch(harness.base+'/api/reader/tags', params={'id':record['id'],'scope':'library'},
+                                          data={'previous':legacy,'tags':legacy})
+            assert rejected.status == 400
             page.goto(tagged_reader)
             page.locator('#editTags').click()
-            page.locator('#tagsInput').fill('')
+            expect(fields).to_have_count(6)
+            expect(fields.last).to_have_value('旧版第六个词')
+            for field in fields.all():
+                field.fill('')
             page.locator('#saveTags').click()
             expect(page.locator('#tagsDialog')).not_to_be_visible()
             assert not page.request.get(harness.base+'/api/files',params={'action':'catalog','q':'磁性元件'}).json()['items']

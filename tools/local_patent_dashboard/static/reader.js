@@ -23,18 +23,35 @@ function showKeywords() {
   $('editTags').disabled=false;
 }
 $('editTags').onclick=()=>{
-  $('tagsInput').value=state.patent.tags;
+  const saved = state.patent.tags.split('，').filter(Boolean);
+  const fields = $('tagFields');
+  fields.replaceChildren();
+  for (let i=0; i<Math.max(5,saved.length); i++) {
+    const label=document.createElement('label');
+    label.textContent='关键词 '+(i+1);
+    const input=document.createElement('textarea');
+    input.rows=1;
+    input.value=saved[i] || '';
+    label.append(input);
+    fields.append(label);
+  }
   $('tagsError').textContent='';
   $('tagsDialog').showModal();
-  $('tagsInput').focus();
+  fields.querySelector('textarea').focus();
 };
 $('tagsForm').onsubmit=async event=>{
   event.preventDefault();
+  const tags=Array.from($('tagFields').querySelectorAll('textarea'),input=>input.value).join('，');
+  const names=tags.split(/[,，、;；\r\n]+/).map(value=>value.trim().replace(/\s+/g,' ').toLowerCase()).filter(Boolean);
+  if (new Set(names).size > 5) {
+    $('tagsError').textContent='每篇专利最多保存 5 个关键词，请删除多余的关键词。';
+    return;
+  }
   $('saveTags').disabled=true;
   try {
     const result=await api('/api/reader/tags?id='+id+'&scope='+scope,{
       method:'PATCH',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({tags:$('tagsInput').value,previous:state.patent.tags})
+      body:JSON.stringify({tags,previous:state.patent.tags})
     });
     state.patent.tags=result.tags;
     showKeywords();
