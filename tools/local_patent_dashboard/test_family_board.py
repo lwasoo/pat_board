@@ -165,3 +165,34 @@ class FamilyBoardTests(unittest.TestCase):
         model.assert_called_once()
         self.assertEqual(result['labels'],[predicted])
         self.assertEqual(result['notice'],'')
+
+
+    def test_family_assets_include_legacy_files_and_scoped_fees(self):
+        family='/api/family'
+        files='/api/files'
+        def member(number, group):
+            return self.req(family,{'familyNumber':group,'applicationNumber':number,'title':number},
+                            action='member')['id']
+        cn=member('CN100','25')
+        us=member('US200','25')
+        other=member('CN300','26')
+        pdf=b'%PDF-1.7'
+        self.req(files,pdf,family='25',path='公开版',action='upload',name='shared.pdf')
+        self.req(files,pdf,id=us,path='公开版',action='mkdir',name='旧档')
+        self.req(files,pdf,id=us,path='公开版/旧档',action='upload',name='legacy.pdf')
+        self.req(files,pdf,id=other,path='公开版',action='upload',name='other.pdf')
+        assets=self.req(family,family='25',section='公开版',action='attachments')['items']
+        self.assertEqual([a['name'] for a in assets],['shared.pdf','legacy.pdf'])
+        self.assertEqual(assets[0]['family'],'25')
+        self.assertEqual((assets[1]['member'],assets[1]['path']),('US200','公开版/旧档/legacy.pdf'))
+        self.assertEqual(self.req(files,family='25',path='公开版/shared.pdf',action='preview'),pdf)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.req(files,family='26',path='公开版/shared.pdf',action='preview')
+
+        for patent in (cn,us,other):
+            self.req('/api/fees',{'patentId':patent,'feeType':'年费','dueDate':'2027-03-01'})
+        self.assertEqual([row['patentId'] for row in self.req('/api/fees',family='25')['fees']],[cn,us])
+        self.req(family,{'family':'26'},action='move',id=us)
+        self.assertEqual([row['patentId'] for row in self.req('/api/fees',family='25')['fees']],[cn])
+        self.assertEqual([a['name'] for a in self.req(family,family='25',section='公开版',action='attachments')['items']],
+                         ['shared.pdf'])

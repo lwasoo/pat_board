@@ -98,6 +98,7 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
             stamp = datetime.now().strftime("%Y%m%d")
             return self.bytes_response(build_xlsx(patents, fees), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"专利台账导出-{stamp}.xlsx")
         if route.path == "/api/fees":
+            family = urllib.parse.parse_qs(route.query).get("family", [None])[0]
             with connect() as conn:
                 rows = [dict(row) for row in conn.execute("""SELECT f.id, f.patent_id AS patentId,
                 p.application_number AS applicationNumber, p.title AS patentTitle,
@@ -105,7 +106,9 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
                 f.amount, f.raw_value AS rawValue, f.currency,
                 f.status, f.paid_date AS paidDate, f.note
                 FROM fees f JOIN patents p ON p.id=f.patent_id
-                ORDER BY CASE f.status WHEN '已逾期' THEN 0 WHEN '待缴费' THEN 1 ELSE 2 END, f.due_date, f.id""")]
+                WHERE (? IS NULL OR coalesce(nullif(p.family_number,''),p.application_number)=?)
+                ORDER BY CASE f.status WHEN '已逾期' THEN 0 WHEN '待缴费' THEN 1 ELSE 2 END, f.due_date, f.id""",
+                (family,family))]
             return self.json_response({"fees": rows})
         if route.path.startswith("/api/notifications"):
             return self.json_response({"error":"离线版已停用推送。"}, 410)

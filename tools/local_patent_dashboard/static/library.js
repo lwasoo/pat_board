@@ -1,5 +1,6 @@
 let families=[], family;
 const selected=params.get('family');
+const section=familyTabs.has(params.get('tab'))?params.get('tab'):'members';
 function render(){
   const term=el('search').value.trim().toLowerCase();
   const display=family?family.members:families;
@@ -20,7 +21,14 @@ async function load(){
   el('title').textContent=family?family.name:'专利家族';
   el('summary').textContent=family?'家族 '+family.number+' · '+family.members.length+' 项专利':families.length+' 个家族';
   el('familyTags').innerHTML=badges(family?.tags);
-  render();
+  el('familyTabs').hidden=!family;
+  const showMembers=!family || section==='members';
+  el('memberList').hidden=!showMembers;
+  el('familyContent').hidden=showMembers;
+  el('add').hidden=!showMembers;
+  if(family)renderFamilyTabs(family.number,section);
+  if(showMembers)render();
+  else await renderFamilySection(family,section);
 }
 function profile(f){
   editForm(f?'编辑家族':'新建家族',[['number','家族编号',f?.number,'text',true,!!f],['name','简要名称',f?.name,'text',true],['filed','申请日',f?.filed,'date'],['inventors','发明人',f?.inventors],...tagFields(f?.tags)],async data=>{
@@ -78,6 +86,12 @@ el('batch').onchange=event=>{
     family.members.forEach((m,i)=>member.add(new Option(m.number+' · '+m.title,String(i),false,matches.length===1 && matches[0]===m)));
     const category=document.createElement('select');category.setAttribute('aria-label',name+' 归档目录');category.add(new Option('选择目录',''));
     for(const r of ['前案','一年期定稿','公开版','授权版','审查','年费','其他资料'])category.add(new Option(r,r,false,role===r));
+    function assignOwner(){
+      const shared=familyFolders.has(category.value);
+      member.hidden=member.disabled=shared;
+      row.classList.toggle('family-assignment',shared);
+    }
+    category.onchange=assignOwner;assignOwner();
     row.append(label,member,category);assignments.append(row);
     return {file,member,category,row};
   });
@@ -87,12 +101,17 @@ el('batch').onchange=event=>{
     el('store').disabled=el('dismiss').disabled=true;
     try{
       for(const j of jobs){
-        if(j.row.hidden || !j.member.value || !j.category.value)continue;
-        const m=family.members[Number(j.member.value)],url='/api/files?'+qs({id:m.id,scope:m.scope,path:j.category.value,action:'upload',name:j.file.name});
+        const path=j.category.value;
+        const shared=familyFolders.has(path);
+        if(j.row.hidden || !path || (!shared && j.member.value===''))continue;
+        const m=family.members[Number(j.member.value)];
+        const owner=shared?{family:family.number}:{id:m.id,scope:m.scope};
+        const url='/api/files?'+qs({...owner,path,action:'upload',name:j.file.name});
         await json(url,{method:'POST',body:j.file});
         j.row.hidden=true;count++;
       }
       el('archiveStatus').textContent='本次已归档 '+count+' 个文件。';
+      if(count && section!=='members')await renderFamilySection(family,section);
     }catch(error){el('archiveStatus').textContent='已归档 '+count+' 个。'+error.message;}
     finally{el('store').disabled=el('dismiss').disabled=false;}
   };

@@ -2,7 +2,8 @@ const id=Number(params.get('id')), scope=params.get('library')==='1'?'library':'
 const context={id,scope};
 const endpoint=(action,extra={})=>'/api/family?'+qs({...context,action,...extra});
 const files=(path,extra={})=>'/api/files?'+qs({...context,path,...extra});
-const roles=['一年期定稿','前案比对','前案原文','公开版','授权版','审查','年费'];
+const roles=['一年期定稿','前案比对','前案原文','审查'];
+const familyTabByLegacyName=new Map([['公开版','published'],['授权版','granted'],['年费','fees']]);
 let tab=[...roles,'原有 PDF'].includes(params.get('tab'))?params.get('tab'):roles[0],drafts,generation=0,uploadRole,legacy;
 function node(type,text,cls){
   const n=document.createElement(type);if(text)n.textContent=text;if(cls)n.className=cls;return n;
@@ -19,7 +20,7 @@ function picker(label,options,selected,change){
 }
 function offerUpload(role){
   command(el('controls'),'上传'+role,()=>{
-    uploadRole=role;el('upload').accept=['一年期定稿','前案'].includes(role)?'.doc,.docx':['公开版','授权版'].includes(role)?'.pdf':'';
+    uploadRole=role;el('upload').accept=['一年期定稿','前案'].includes(role)?'.doc,.docx':'';
     el('upload').click();
   });
 }
@@ -81,16 +82,10 @@ async function showDraft(ticket){
 async function attachments(ticket){
   if(tab!=='原有 PDF')offerUpload(tab);
   const role=tab,tree=node('aside','','tree'),viewer=node('section'),box=node('div','','split');
-  if(['审查','年费'].includes(role)){
-    const manage=node('a','管理'+role+'目录','btn');
+  if(role==='审查'){
+    const manage=node('a','管理审查目录','btn');
     manage.href='/files.html?'+qs({...context,path:role});
     el('controls').append(manage);
-  }
-  if(role==='年费' && scope==='ledger'){
-    const feeData=await json('/api/fees');if(ticket!==generation)return;
-    const fees=feeData.fees.filter(f=>f.patentId===id);
-    const table=node('table');table.innerHTML='<thead><tr><th>费用</th><th>到期日</th><th>金额</th><th>状态</th></tr></thead><tbody>'+fees.map(f=>'<tr>'+[f.feeType,f.dueDate,[f.amount,f.currency].filter(v=>v!=null).join(' '),f.status].map(v=>'<td>'+escapeText(v)+'</td>').join('')+'</tr>').join('')+'</tbody>';
-    if(fees.length)el('content').append(table);
   }
   let previewTicket=0;
   async function preview(file){
@@ -114,14 +109,9 @@ async function attachments(ticket){
       }
     }else viewer.append(node('p','此格式可下载后在本机打开。'));
   }
-  if(['公开版','授权版','原有 PDF'].includes(role)){
-    const pdfs=role==='原有 PDF'?[legacy]:(await json(files(role,{q:'.pdf'}))).items
-      .filter(f=>!f.folder && /\.pdf$/i.test(f.name));
-    if(ticket!==generation)return;
-    if(!pdfs.length){el('content').textContent='尚无 PDF';return;}
-    if(pdfs.length>1)picker('选择 PDF',pdfs.map(f=>({...f,label:f.path})),pdfs[0],preview);
+  if(role==='原有 PDF'){
     el('content').append(viewer);
-    await preview(pdfs[0]);
+    await preview(legacy);
     return;
   }
   el('content').append(box);box.append(tree,viewer);
@@ -172,7 +162,15 @@ async function load(){
   wordCache.clear();
   drafts=next;
   const m=drafts.member;
-  el('back').href='/?'+qs({family:m.family});
+  const familyLink=tab=>'/?'+qs({family:m.family,tab});
+  const oldTab=familyTabByLegacyName.get(params.get('tab'));
+  if(oldTab && mode!=='pane'){
+    location.replace(familyLink(oldTab));
+    return;
+  }
+  el('back').href=familyLink('members');
+  el('familyPublications').href=familyLink('published');
+  el('familyFees').href=familyLink('fees');
   el('manage').href='/files.html?'+qs(context);
   el('title').textContent=m.title;el('summary').textContent=[m.number,m.filed,m.inventors].filter(Boolean).join(' · ');
   el('tags').innerHTML=badges(m.tags);

@@ -1,4 +1,6 @@
 const $ = (id) => document.getElementById(id);
+const pageParams = new URLSearchParams(location.search);
+const feeFamily = pageParams.get("family");
 const state = {
   patents: [],
   fees: [],
@@ -6,7 +8,7 @@ const state = {
   selectedFees: new Set(),
   expandedFeePatents: new Set(),
   patentFilters: { country: new Set(), type: new Set(), status: new Set() },
-  view: new URLSearchParams(location.search).get("view")==="fees"?"fees":"overview",
+  view: pageParams.get("view")==="fees"?"fees":"overview",
   year: new Date().getFullYear(),
   deleteId: null,
 };
@@ -613,6 +615,7 @@ function openFee(f = null, patentId = null) {
   $("feeId").value = f?.id || "";
   $("feeDialogTitle").textContent = f ? "编辑缴费" : "新增缴费";
   $("feePatentId").innerHTML = state.patents
+    .filter((p) => !feeFamily || (p.familyNumber || p.applicationNumber) === feeFamily)
     .map(
       (p) =>
         `<option value="${p.id}">${esc(p.applicationNumber)} · ${esc(p.title)}</option>`,
@@ -762,9 +765,18 @@ async function deletePatent() {
 }
 async function load() {
   try {
-    const [p, f] = await Promise.all([api("/api/patents"), api("/api/fees")]);
+    const feeURL = feeFamily ? "/api/fees?" + new URLSearchParams({family:feeFamily}) : "/api/fees";
+    const [p, f] = await Promise.all([api("/api/patents"), api(feeURL)]);
     state.patents = p.patents || [];
     state.fees = f.fees || [];
+    if (feeFamily) {
+      $("feeLedgerTitle").textContent = `家族 ${feeFamily} · 缴费台账`;
+      const back = document.createElement("a");
+      back.href = "/?" + new URLSearchParams({family:feeFamily,tab:"fees"});
+      back.textContent = "返回家族年费表";
+      $("feeLedgerScope").replaceChildren(back);
+      $("addFeeBtn").disabled = !state.patents.some((p) => (p.familyNumber || p.applicationNumber) === feeFamily);
+    }
     const ids = new Set(state.patents.map((x) => x.id)),
       feePatentIds = new Set(state.fees.map((x) => x.patentId));
     state.selected = new Set([...state.selected].filter((id) => ids.has(id)));

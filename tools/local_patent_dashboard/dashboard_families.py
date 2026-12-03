@@ -8,26 +8,16 @@ from xml.etree.ElementTree import ParseError
 from dashboard_excel import xlsx_matrices
 from contextlib import closing
 
-from dashboard_database import connect, upsert_patent
-from dashboard_file_lab import inspect, resolve, entries
+from dashboard_database import connect, family_exists, family_members, upsert_patent
+from dashboard_file_lab import FAMILY_SECTIONS, family_file_root, inspect, resolve, entries
 from dashboard_local_items import keyword_list
 from dashboard_word import changes, paragraphs
 from dashboard_word_reader import image_labels, word_reader
 
 
-def members(conn):
-    return [dict(row) for row in conn.execute("""
-        SELECT id,'ledger' scope,coalesce(nullif(family_number,''),application_number) family,
-               family_name familyName,title,application_number number,publication_number publication,
-               application_date filed,inventors,legal_status status,tags,country_region region FROM patents
-        UNION ALL SELECT id,'library',coalesce(nullif(family_number,''),'未归档文献'),'未归档文献',
-               title,publication_number,publication_number,'','','',tags,'' FROM reading_items
-        ORDER BY filed,number""")]
-
-
 def catalog(conn):
     families = {}
-    for member in members(conn):
+    for member in family_members(conn):
         key = member['family']
         family = families.setdefault(key,dict(number=key,name=member['familyName'] or member['title'],
                                               filed='',inventors='',tags='',members=[]))
@@ -41,6 +31,29 @@ def catalog(conn):
         for key in row.keys():
             family[key] = row[key] or family.get(key,'')
     return sorted(families.values(),key=lambda f:(f['filed'],f['number']),reverse=True)
+
+
+def family_attachments(conn, number, section):
+    if section not in FAMILY_SECTIONS:
+        raise ValueError('家族资料类别无效。')
+    if not family_exists(conn, number):
+        raise FileNotFoundError('专利家族不存在。')
+    root = family_file_root(number)
+    result = [dict(file, family=number) for file in entries(root, resolve(root, section), '', recursive=True)
+              if not file['folder']]
+    seen = {root}
+    for member in family_members(conn, number):
+        try:
+            folder, _, _ = inspect(member['id'], member['scope']=='library')
+        except FileNotFoundError:
+            continue
+        if folder in seen:
+            continue
+        seen.add(folder)
+        result.extend(dict(file, id=member['id'], scope=member['scope'], member=member['number'])
+                      for file in entries(folder, resolve(folder, section), '', recursive=True)
+                      if not file['folder'])
+    return result
 
 
 def word_files(member):
@@ -124,8 +137,15 @@ def handle_family(handler, method):
                     raise ValueError('请选择已有家族。')
                 conn.execute(f'UPDATE {table} SET family_number=? WHERE id=?',(family,record_id))
                 data={'family':family}
+            elif method=='GET' and op=='attachments':
+                data={'items':family_attachments(conn,q['family'],q['section'])}
             elif method=='GET' and op=='sheet':
-                root,_,_=inspect(record_id,scope=='library')
+                if 'family' in q:
+                    if not family_exists(conn,q['family']):
+                        raise FileNotFoundError('专利家族不存在。')
+                    root=family_file_root(q['family'])
+                else:
+                    root,_,_=inspect(record_id,scope=='library')
                 path=resolve(root,q['path'])
                 if path.suffix.lower()!='.xlsx' or path.stat().st_size>10*1024*1024:
                     raise ValueError('表格预览支持 10 MB 以内的 XLSX。')
@@ -169,7 +189,7 @@ def handle_family(handler, method):
                         data['labels']=manual+[label for label in data['labels'] if label['key'] not in overridden]
                         data['version']=version
             elif op in ('drafts','select','compare'):
-                all_members=members(conn)
+                all_members=family_members(conn)
                 current=next((m for m in all_members if m['scope']==scope and m['id']==record_id),None)
                 if not current:
                     raise ValueError('专利记录不存在。')
@@ -202,6 +222,8 @@ def handle_family(handler, method):
         handler.json_response(data)
     except (BrokenPipeError, ConnectionResetError):
         return True
+    except FileNotFoundError as exc:
+        handler.json_response({'error':str(exc)},404)
     except (KeyError,ValueError,TypeError,OSError,sqlite3.Error,zipfile.BadZipFile,ParseError) as exc:
         handler.json_response({'error':str(exc)},400)
     return True

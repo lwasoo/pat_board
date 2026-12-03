@@ -1,16 +1,24 @@
 """Search and manage user files beside a patent's managed reading document."""
+import hashlib
 import os
 import shutil
 import tempfile
 import urllib.parse
 from contextlib import ExitStack, closing
 
+import dashboard_config as settings
 import dashboard_documents as docs
 import dashboard_storage as storage
-from dashboard_database import connect
+from dashboard_database import connect, family_exists
 
 
-SECTIONS = ('前案','一年期定稿','公开版','授权版','审查','年费','其他资料')
+FAMILY_SECTIONS = ('公开版','授权版','年费')
+SECTIONS = ('前案','一年期定稿',*FAMILY_SECTIONS,'审查','其他资料')
+
+
+def family_file_root(number):
+    key = hashlib.sha256(number.encode('utf-8')).hexdigest()
+    return storage.child(storage.child(settings.DATA_DIR.resolve(), 'families'), key)
 
 
 def resolve(root, relative):
@@ -22,7 +30,7 @@ def resolve(root, relative):
     return path
 
 
-def entries(root, directory, search):
+def entries(root, directory, search, recursive=False):
     result = []
     if not directory.exists():
         return result
@@ -36,7 +44,7 @@ def entries(root, directory, search):
             except ValueError:
                 continue
             folder = path.is_dir()
-            if search and folder:
+            if folder and (search or recursive):
                 pending.append(path)
             if search.casefold() in path.name.casefold():
                 result.append({'name':path.name, 'path':path.relative_to(root).as_posix(),
@@ -121,8 +129,9 @@ def handle_files(handler, method):
         if method != 'GET' and origin and urllib.parse.urlsplit(origin).netloc != handler.headers.get('Host'):
             raise ValueError('请从本机看板执行文件操作。')
         catalog_request = method == 'GET' and query.get('action') == 'catalog'
+        family = query.get('family')
         record_id = 0
-        if not catalog_request:
+        if not catalog_request and family is None:
             value = query.get('id', '')
             if not value.isascii() or not value.isdigit() or len(value) > 18 or int(value) < 1:
                 raise ValueError('请选择专利目录。')
@@ -130,6 +139,16 @@ def handle_files(handler, method):
         library = query.get('scope') == 'library'
         relative = query.get('path', '')
         action = query.get('action', '')
+        section = relative.partition('/')[0]
+        if family is not None:
+            if section not in FAMILY_SECTIONS or action not in ('preview','download','upload',''):
+                raise ValueError('请选择有效的家族资料类别。')
+            if method=='DELETE' and relative==section:
+                raise ValueError('请选择要删除的家族文件。')
+            with closing(connect()) as conn:
+                if not family_exists(conn, family):
+                    raise FileNotFoundError('专利家族不存在。')
+            root = family_file_root(family)
         with ExitStack() as files:
             upload = None
             download = None
@@ -140,9 +159,16 @@ def handle_files(handler, method):
                 if catalog_request:
                     response = catalog(query.get('q', '').strip())
                 elif method == 'GET' and not action:
-                    response = listing(record_id, library, relative, query.get('q', '').strip())
+                    search = query.get('q', '').strip()
+                    if family is None:
+                        response = listing(record_id, library, relative, search)
+                    else:
+                        response = {'items':entries(root,resolve(root,relative),search)}
                 else:
-                    root, _, record = inspect(record_id, library)
+                    if family is None:
+                        root, _, record = inspect(record_id, library)
+                    else:
+                        record = None
                     path = resolve(root, relative)
                     if method == 'GET' and action in ('download','preview') and relative:
                         types = {'.pdf':'application/pdf','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.txt':'text/plain; charset=utf-8'}
@@ -156,7 +182,7 @@ def handle_files(handler, method):
                             path.mkdir(parents=True, exist_ok=True)
                         if upload and relative in ('前案', '一年期定稿') and dest.suffix.lower() not in ('.doc','.docx'):
                             raise ValueError('前案与定稿请上传 Word 文档。')
-                        if upload and relative in ('公开版','授权版') and dest.suffix.lower() != '.pdf':
+                        if upload and section in ('公开版','授权版') and dest.suffix.lower() != '.pdf':
                             raise ValueError('公开版和授权版请上传 PDF。')
                         add_entry(dest, upload)
                     elif method == 'DELETE' and action == 'original' and not relative:
@@ -165,6 +191,8 @@ def handle_files(handler, method):
                         docs.delete_document(record_id, library)
                     elif method == 'DELETE' and relative:
                         if path.is_dir():
+                            if family is not None:
+                                raise ValueError('请选择要删除的家族文件。')
                             shutil.rmtree(path)
                         else:
                             path.unlink()

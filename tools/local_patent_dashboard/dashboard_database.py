@@ -147,6 +147,21 @@ def connect() -> sqlite3.Connection:
 
 
 
+def family_members(conn, number=None):
+    return [dict(row) for row in conn.execute("""
+        SELECT * FROM (SELECT id,'ledger' scope,coalesce(nullif(family_number,''),application_number) family,
+               family_name familyName,title,application_number number,publication_number publication,
+               application_date filed,inventors,legal_status status,tags,country_region region FROM patents
+        UNION ALL SELECT id,'library',coalesce(nullif(family_number,''),'未归档文献'),'未归档文献',
+               title,publication_number,publication_number,'','','',tags,'' FROM reading_items)
+        WHERE (? IS NULL OR family=?) ORDER BY filed,number""", (number, number))]
+
+
+def family_exists(conn, number):
+    return bool(conn.execute('SELECT 1 FROM family_profiles WHERE number=?', (number,)).fetchone()
+                or family_members(conn, number))
+
+
 def initialize_database() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
