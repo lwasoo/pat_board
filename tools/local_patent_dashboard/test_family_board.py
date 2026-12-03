@@ -130,3 +130,25 @@ class FamilyBoardTests(unittest.TestCase):
         self.assertEqual(self.req('/api/family',action='word-image',image=0,**options),png)
         with self.assertRaises(urllib.error.HTTPError):
             self.req('/api/family',action='word-image',image=-1,**options)
+
+    def test_manual_box_persists_without_ocr_and_is_tied_to_image(self):
+        source, png = numbered_word()
+        record = self.req('/api/family',{'applicationNumber':'US2','title':'Core'},
+                          action='member')['id']
+        self.req('/api/files',source,action='upload',id=record,path='一年期定稿',name='main.docx')
+        options = dict(id=record,path='一年期定稿/main.docx',image=0)
+        with patch('dashboard_families.image_labels',return_value={'labels':[],'notice':'OCR unavailable'}):
+            before = self.req('/api/family',action='word-labels',**options)
+        box = {'version':before['version'],'key':'Q1','x':0.2,'y':0.3,'w':0.1,'h':0.1}
+        created = self.req('/api/family',box,action='word-label-box',**options)['label']
+        self.assertEqual(created,{'key':'Q1','x':0.2,'y':0.3,'w':0.1,'h':0.1,'manual':True})
+        with patch('dashboard_families.image_labels',return_value={'labels':[],'notice':'OCR unavailable'}):
+            saved = self.req('/api/family',action='word-labels',**options)
+        self.assertEqual(saved['labels'],[created])
+        for invalid in [{'x':0.99},{'version':'stale'},{'key':'Q999'}]:
+            with self.assertRaises(urllib.error.HTTPError):
+                self.req('/api/family',{**box,**invalid},action='word-label-box',**options)
+        updated = self.req('/api/family',{**box,'x':0.4},action='word-label-box',**options)['label']
+        with patch('dashboard_families.image_labels',return_value={'labels':[],'notice':'OCR unavailable'}):
+            self.assertEqual(self.req('/api/family',action='word-labels',**options)['labels'],[updated])
+        self.assertEqual(self.req('/api/family',action='word-image',**options),png)

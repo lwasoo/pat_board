@@ -198,7 +198,12 @@ async function changed(){
   updates?.postMessage('reload');
   await load();
 }
-if(updates)updates.onmessage=()=>load().catch(message);
+if(updates)updates.onmessage=({data})=>{
+  if(data?.wordBox){
+    const {file,image,label}=data.wordBox;
+    if(sameWord(wordView?.file,file))refreshBoxLabels(wordView,image,label).catch(message);
+  }else load().catch(message);
+};
 
 const mode=params.get('mode');
 const frame=el('companion');

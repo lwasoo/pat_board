@@ -67,6 +67,15 @@ CREATE TABLE IF NOT EXISTS reading_documents (
 CREATE TABLE IF NOT EXISTS family_profiles (
   number TEXT PRIMARY KEY, name TEXT NOT NULL, filed TEXT NOT NULL, inventors TEXT NOT NULL, tags TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS word_label_boxes (
+  scope TEXT NOT NULL,
+  record_id INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  image_version TEXT NOT NULL,
+  key TEXT NOT NULL,
+  x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+  PRIMARY KEY (scope, record_id, path, image_version, key)
+);
 CREATE TABLE IF NOT EXISTS reader_fulltexts (
   item_key TEXT PRIMARY KEY,
   payload TEXT NOT NULL

@@ -1,4 +1,5 @@
 """Local family register, manuscript selection and text comparison."""
+import hashlib
 import json
 import sqlite3
 import urllib.parse
@@ -62,6 +63,32 @@ def manuscript(record_id, scope, name):
     return paragraphs(resolve(root,name))
 
 
+def saved_label_boxes(conn, image_key):
+    rows = conn.execute("""SELECT key,x,y,w,h FROM word_label_boxes
+                           WHERE scope=? AND record_id=? AND path=? AND image_version=?""", image_key)
+    return [dict(row, manual=True) for row in rows]
+
+
+def save_label_box(conn, image_key, body, document):
+    if body.get('version') != image_key[-1]:
+        raise ValueError('当前附图已变更，请刷新后再框选。')
+    key = body.get('key')
+    rows = document['description']+[p for c in document['claims'] for p in c['paragraphs']]
+    if not any(['part',key] == s[1:] for row in rows for s in row['segments']):
+        raise ValueError('正文中没有这个标号。')
+    values = [body.get(name) for name in ('x','y','w','h')]
+    if any(type(value) not in (int,float) or not 0 <= value <= 1 for value in values):
+        raise ValueError('标号框坐标无效。')
+    x,y,w,h = values
+    if w<=0 or h<=0 or x+w>1.000000001 or y+h>1.000000001:
+        raise ValueError('请在附图范围内框选标号。')
+    conn.execute("""INSERT INTO word_label_boxes(scope,record_id,path,image_version,key,x,y,w,h)
+                    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(scope,record_id,path,image_version,key)
+                    DO UPDATE SET x=excluded.x,y=excluded.y,w=excluded.w,h=excluded.h""",
+                 (*image_key,key,x,y,w,h))
+    return {'key':key,'x':x,'y':y,'w':w,'h':h,'manual':True}
+
+
 def handle_family(handler, method):
     route=handler.route()
     if route.path != '/api/family':
@@ -108,7 +135,8 @@ def handle_family(handler, method):
                 data={'sheets':{name:[r[:40] for r in rows[:200]] for name,rows in xlsx_matrices(path.read_bytes()).items()}}
             elif method=='GET' and op=='word':
                 data={'paragraphs':manuscript(record_id,scope,q['path'])}
-            elif method=='GET' and op in ('word-reader', 'word-image', 'word-labels'):
+            elif (method=='GET' and op in ('word-reader','word-image','word-labels')
+                  or method=='POST' and op=='word-label-box'):
                 root, _, _ = inspect(record_id, scope=='library')
                 document, media = word_reader(resolve(root, q['path']))
                 if op=='word-reader':
@@ -127,7 +155,19 @@ def handle_family(handler, method):
                         handler.end_headers()
                         handler.wfile.write(image)
                         return True
-                    data=image_labels(image)
+                    version=hashlib.sha256(image).hexdigest()
+                    image_key=(scope,record_id,q['path'],version)
+                    if method=='POST':
+                        origin=handler.headers.get('Origin')
+                        if origin and urllib.parse.urlsplit(origin).netloc!=handler.headers.get('Host'):
+                            raise ValueError('请从本机看板保存标号框。')
+                        data={'label':save_label_box(conn,image_key,handler.read_json(),document)}
+                    else:
+                        manual=saved_label_boxes(conn,image_key)
+                        data=image_labels(image)
+                        overridden={label['key'] for label in manual}
+                        data['labels']=manual+[label for label in data['labels'] if label['key'] not in overridden]
+                        data['version']=version
             elif op in ('drafts','select','compare'):
                 all_members=members(conn)
                 current=next((m for m in all_members if m['scope']==scope and m['id']==record_id),None)

@@ -30,8 +30,9 @@
 .word-ref:hover,.word-ref:focus,.selected-ref{background:#dcefe8}
 .drawing-image{position:relative;width:fit-content;max-width:100%;margin:10px auto}
 .drawing-image img{display:block;max-width:100%;height:auto}
-.drawing-label{position:absolute;color:transparent;line-height:0;padding:0;border:1px solid #137466;border-radius:2px;background:#27a38620}
-.drawing-label:hover,.drawing-label:focus,.drawing-label.jump-target{background:#27a38655;outline:2px solid #137466;z-index:1}
+.drawing-label{position:absolute;padding:0;border:1.5px solid #137466;border-radius:2px;background:#27a38610;box-shadow:0 0 0 1px #fffd}
+.drawing-label::after{content:"";position:absolute;inset:-3px}
+.drawing-label:hover,.drawing-label:focus-visible,.drawing-label.jump-target{background:#27a38635;outline:2px solid #137466;outline-offset:1px;z-index:1}
 .word-paragraph.jump-target,.claim.jump-target{background:#e4f3ec;outline:2px solid #7abb9e}
 .word-reader .preview{display:block;width:100%;height:min(68vh,760px);margin-top:6px}
 .word-reader .split{grid-template-columns:minmax(110px,26%) minmax(0,1fr);gap:10px}
@@ -48,12 +49,10 @@
 .drawing-heading{position:sticky;left:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .drawing-heading button{font-size:13px;padding:3px 8px}
 .drawing-heading .drawing-caption{color:#175846;font-weight:600}
-.drawing-chips{display:flex;flex-wrap:wrap;gap:4px}
-.drawing-chips .drawing-chip{color:#175846;border-color:#c7ddd3;border-radius:10px}
-.drawing-chips .selected-ref{border-color:#137466;background:#dcefe8}
 .drawing-notice{position:sticky;left:0;font-size:13px}
 .drawing-scroll .drawing-image{width:calc(100% * var(--drawing-zoom,1));max-width:none;margin:8px 0 0}
 .drawing-scroll .drawing-image-link{display:block;width:100%;padding:0;border:0;border-radius:0;text-align:left;cursor:pointer}
 .drawing-scroll .drawing-image img{width:100%;height:auto}
 .drawing-scroll .drawing-image img.unknown-size:not([src]){aspect-ratio:4/3}
-.drawing-scroll .drawing-label{min-width:16px;min-height:16px;transform:translate(-1px,-1px)}
+.drawing-selection-layer{position:absolute;inset:0;z-index:5;cursor:crosshair;touch-action:none}
+.drawing-selection-box{position:absolute;pointer-events:none;border:2px dashed #137466;background:#27a38630}

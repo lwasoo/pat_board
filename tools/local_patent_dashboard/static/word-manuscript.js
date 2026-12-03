@@ -156,12 +156,12 @@ function overlappingLabels(a,b){
 }
 async function figureLabels(view,figure){
   return Promise.all(figure.images.map(async image=>{
-    const {labels,notice}=await labelPromise(view,image);
+    const {labels,notice,version}=await labelPromise(view,image);
     const matches=[];
     for(const label of labels){
       if(view.dataParts.has(label.key) && !matches.some(other=>overlappingLabels(label,other)))matches.push(label);
     }
-    return {image,labels:matches,notice};
+    return {image,labels:matches,notice,version};
   }));
 }
 function drawingView(view){
@@ -178,10 +178,12 @@ function drawingView(view){
   const out=command(tools,'−',()=>zoomDrawing(view,view.zoom/1.2));out.setAttribute('aria-label','缩小附图');
   const reset=command(tools,'100%',()=>zoomDrawing(view,1));reset.setAttribute('aria-label','复位附图缩放');
   const increase=command(tools,'+',()=>zoomDrawing(view,view.zoom*1.2));increase.setAttribute('aria-label','放大附图');
+  const mark=command(tools,'在图中框选',()=>startDrawingBox(view));
+  mark.hidden=true;
   const help=node('span','滚轮浏览 · Ctrl + 滚轮缩放','drawing-help');
   tools.append(help);
   scroll.style.setProperty('--drawing-zoom',view.zoom);
-  const drawing={scroll,select,previous,next,reset,cards:[],lastCitation:null,selected:null};
+  const drawing={scroll,select,previous,next,reset,mark,cards:[],lastCitation:null,selected:null};
   view.drawing=drawing;
   drawing.observer=new IntersectionObserver(entries=>{
     for(const entry of entries){
@@ -203,9 +205,7 @@ function drawingView(view){
     caption.className='drawing-caption';
     const back=command(header,'定位正文',cite);
     back.className='drawing-back';
-    const labels=node('div','','drawing-chips');
-    labels.hidden=true;
-    header.append(labels);card.append(header);
+    card.append(header);
     const stages=new Map(), images=node('div','','drawing-images');
     for(const image of figure.images){
       const stage=node('div','','drawing-image'), link=command(stage,'',cite);
@@ -221,7 +221,7 @@ function drawingView(view){
     }
     if(!figure.images.length)images.textContent='这张附图没有可预览的 Word 图片。';
     card.append(images);
-    drawing.cards.push({card,labels,stages,loaded:null});
+    drawing.cards.push({card,stages,loaded:null});
     scroll.append(card);drawing.observer.observe(card);
   });
   let queued=false;
@@ -276,19 +276,26 @@ function zoomDrawing(view,next,event){
   scroll.scrollLeft=left;
   reset.textContent=Math.round(zoom*100)+'%';
 }
-function drawingChip(view,index,key,paragraph){
-  const drawing=view.drawing, item=drawing.cards[index], figure=view.data.figures[index];
-  let chip=[...item.labels.children].find(button=>button.dataset.key===key);
-  if(!chip){
-    chip=command(item.labels,key,()=>openLinked(view,{section:'说明书',kind:'part',key,figure:figure.key,
-      paragraph:chip.returnParagraph}));
-    chip.className='drawing-chip';
-    chip.dataset.key=key;
-    chip.title='定位正文标号 '+key;
-    item.labels.hidden=false;
+function placeDrawingBox(element,box){
+  for(const [style,value] of Object.entries({left:box.x,top:box.y,width:box.w,height:box.h})){
+    element.style[style]=100*value+'%';
   }
-  if(paragraph!==undefined)chip.returnParagraph=paragraph;
-  return chip;
+}
+function renderDrawingBoxes(view,index,results){
+  const drawing=view.drawing, item=drawing.cards[index], figure=view.data.figures[index];
+  for(const {image,labels} of results){
+    const {stage}=item.stages.get(image);
+    stage.querySelectorAll('.drawing-label').forEach(box=>box.remove());
+    for(const label of labels){
+      const hot=command(stage,'',()=>openLinked(view,{section:'说明书',kind:'part',key:label.key,
+        figure:figure.key,paragraph:drawing.selected?.key===label.key && drawing.selected.figure===figure.key
+          ?drawing.selected.paragraph:undefined}));
+      hot.className='drawing-label';hot.dataset.key=label.key;
+      hot.setAttribute('aria-label','附图标号 '+label.key+'，定位正文');
+      hot.title='定位正文标号 '+label.key;
+      placeDrawingBox(hot,label);
+    }
+  }
 }
 function loadDrawingCard(view,index){
   const drawing=view.drawing, item=drawing.cards[index], figure=view.data.figures[index];
@@ -298,26 +305,113 @@ function loadDrawingCard(view,index){
     if(view!==wordView || view.drawing!==drawing)return results;
     const notice=results.find(r=>r.notice)?.notice;
     if(notice)item.card.append(node('p',notice,'muted drawing-notice'));
-    for(const {image,labels} of results){
-      const {stage}=item.stages.get(image);
-      for(const label of labels){
-        const hot=command(stage,label.key,()=>openLinked(view,{section:'说明书',kind:'part',key:label.key,
-          figure:figure.key,paragraph:drawing.selected?.key===label.key && drawing.selected.figure===figure.key
-            ?drawing.selected.paragraph:undefined}));
-        hot.className='drawing-label';hot.dataset.key=label.key;
-        hot.setAttribute('aria-label','附图标号 '+label.key+'，定位正文');
-        hot.title='定位正文标号 '+label.key;
-        for(const [style,value] of Object.entries({left:label.x,top:label.y,width:label.w,height:label.h})){
-          hot.style[style]=100*value+'%';
-        }
-        drawingChip(view,index,label.key);
-      }
-    }
+    renderDrawingBoxes(view,index,results);
     return results;
   }).catch(error=>{
     item.loaded=null;throw error;
   });
   return item.loaded;
+}
+function showBoxAction(view,index,target,redraw=false){
+  const {mark}=view.drawing;
+  view.drawing.markTarget={index,key:target.key,paragraph:target.paragraph,redraw};
+  mark.textContent=redraw?'重新框选':'在图中框选';
+  mark.hidden=false;
+}
+async function refreshBoxLabels(view,image,label){
+  const cached=await labelPromise(view,image);
+  view.labels.set(image,Promise.resolve({...cached,labels:[label,...cached.labels.filter(item=>item.key!==label.key)]}));
+  const drawing=view.drawing;
+  if(view!==wordView || !drawing)return;
+  for(const [index,item] of drawing.cards.entries()){
+    if(!item.loaded || !item.stages.has(image))continue;
+    await item.loaded;
+    const results=await figureLabels(view,view.data.figures[index]);
+    if(view!==wordView || drawing!==view.drawing)return;
+    renderDrawingBoxes(view,index,results);
+  }
+}
+function rectangleBetween(first,last){
+  return {x:Math.min(first.x,last.x),y:Math.min(first.y,last.y),
+    w:Math.abs(last.x-first.x),h:Math.abs(last.y-first.y)};
+}
+function positionOnImage(event,element){
+  const box=element.getBoundingClientRect(), clamp=value=>Math.max(0,Math.min(1,value));
+  return {x:clamp((event.clientX-box.left)/box.width),y:clamp((event.clientY-box.top)/box.height)};
+}
+async function startDrawingBox(view){
+  const drawing=view.drawing;
+  if(drawing.cancelMark){drawing.cancelMark();return;}
+  const target=drawing.markTarget;
+  if(!target)return;
+  const {key,paragraph}=target;
+  const index=target.redraw?target.index:view.figure;
+  const figure=view.data.figures[index];
+  if(!figure.images.length)throw new Error('请选择有原图的附图。');
+  goToFigure(view,index);
+  const results=await loadDrawingCard(view,index);
+  if(view!==wordView || drawing!==view.drawing || target!==drawing.markTarget)return;
+  await Promise.all([...drawing.cards[index].stages.values()].map(({img})=>img.decode()));
+  if(view!==wordView || drawing!==view.drawing || target!==drawing.markTarget)return;
+  const layers=[];
+  drawing.mark.textContent='取消框选';
+  el('msg').textContent='在 '+figure.label+' 中拖动鼠标框住标号 '+key+'。';
+  drawing.cancelMark=()=>{
+    layers.forEach(layer=>layer.remove());
+    drawing.cancelMark=null;
+    drawing.mark.textContent=target.redraw?'重新框选':'在图中框选';
+    el('msg').textContent='';
+  };
+  for(const {image,version} of results){
+    const {stage}=drawing.cards[index].stages.get(image);
+    const layer=node('div','','drawing-selection-layer');
+    layer.tabIndex=0;
+    layer.setAttribute('aria-label','拖动框选标号 '+key);
+    const preview=node('div','','drawing-selection-box');
+    preview.hidden=true;layer.append(preview);
+    let start=null;
+    layer.onkeydown=event=>{
+      if(event.key==='Escape'){drawing.cancelMark?.();drawing.mark.focus();}
+    };
+    layer.onpointerdown=event=>{
+      if(event.button!==0 || start)return;
+      event.preventDefault();
+      layer.focus({preventScroll:true});
+      layer.setPointerCapture(event.pointerId);
+      start=positionOnImage(event,layer);
+      placeDrawingBox(preview,rectangleBetween(start,start));
+      preview.hidden=false;
+    };
+    layer.onpointermove=event=>{
+      if(start && layer.hasPointerCapture(event.pointerId)){
+        placeDrawingBox(preview,rectangleBetween(start,positionOnImage(event,layer)));
+      }
+    };
+    layer.onpointercancel=()=>{start=null;preview.hidden=true;};
+    layer.onpointerup=async event=>{
+      if(!start || !layer.hasPointerCapture(event.pointerId))return;
+      const box=rectangleBetween(start,positionOnImage(event,layer));
+      start=null;
+      if(box.w*layer.clientWidth<5 || box.h*layer.clientHeight<5){preview.hidden=true;return;}
+      drawing.cancelMark();
+      drawing.mark.disabled=true;
+      try{
+        const {label}=await json(wordURL('word-label-box',view.file,{image}),bodyOptions({version,key,...box}));
+        updates?.postMessage({wordBox:{file:view.file,image,label}});
+        await refreshBoxLabels(view,image,label);
+        if(view!==wordView || drawing!==view.drawing || target!==drawing.markTarget)return;
+        drawing.selected={key,figure:view.data.figures[index].key,paragraph};
+        const saved=[...stage.querySelectorAll('.drawing-label')].find(hot=>hot.dataset.key===key);
+        saved?.classList.add('jump-target');
+        showBoxAction(view,index,target,true);
+        el('msg').textContent='标号框已保存。';
+      }catch(error){
+        if(view===wordView && drawing===view.drawing)message(error);
+      }finally{drawing.mark.disabled=false;}
+    };
+    stage.append(layer);layers.push(layer);
+  }
+  layers[0]?.focus({preventScroll:true});
 }
 function otherPane(){
   if(mode==='pane')return parent.document.body.classList.contains('single')?null:parent.wordNavigation;
@@ -353,6 +447,9 @@ async function locateDrawing(view,target){
   if(!drawing)return;
   const indices=new Map(figures.map((f,i)=>[f.key,i]));
   const request=++view.linkVersion;
+  drawing.cancelMark?.();
+  drawing.markTarget=null;
+  drawing.mark.hidden=true;
   drawing.scroll.querySelectorAll('.jump-target,.selected-ref').forEach(item=>item.classList.remove('jump-target','selected-ref'));
   drawing.selected=null;
   el('msg').textContent='';
@@ -378,8 +475,8 @@ async function locateDrawing(view,target){
     if(index===undefined || !figures[index].images.length)continue;
     const results=await figureLabels(view,figures[index]);
     if(!active())return;
-    if(results.some(result=>result.notice))break;
-    if(!results.some(result=>result.labels.some(label=>label.key===target.key)))continue;
+    const hit=results.flatMap(result=>result.labels).find(label=>label.key===target.key);
+    if(!hit)continue;
     drawing.selected={key:target.key,figure:key,paragraph:target.paragraph};
     drawing.lastCitation={key,paragraph:target.paragraph};
     goToFigure(view,index);
@@ -395,18 +492,21 @@ async function locateDrawing(view,target){
         locate(label);
       }else label.classList.add('jump-target');
     }
-    drawingChip(view,index,target.key,target.paragraph).classList.add('selected-ref');
+    if(hit.manual)showBoxAction(view,index,target,true);
     el('msg').textContent='';
     return;
   }
-  const citation=direct[0] || related[0];
+  const citation=preferred[0] || related[0];
   if(citation && active()){
     const index=indices.get(citation);
     drawing.lastCitation={key:citation,paragraph:target.paragraph};
     goToFigure(view,index);
-    drawingChip(view,index,target.key,target.paragraph).classList.add('selected-ref');
-    el('msg').textContent='已定位到正文引用的 '+figures[index].label+'，可用标号 '+target.key+' 返回原段。';
-  }else if(active())el('msg').textContent='这份 Word 的附图中未识别到标号 '+target.key+'。';
+    showBoxAction(view,index,target);
+    el('msg').textContent='已定位到 '+figures[index].label+'。可在原图中框选标号 '+target.key+'。';
+  }else if(active()){
+    showBoxAction(view,view.figure,target);
+    el('msg').textContent='未识别到标号 '+target.key+'。可切到含此标号的图后框选。';
+  }
 }
 window.wordNavigation={
   async open(file,target){
