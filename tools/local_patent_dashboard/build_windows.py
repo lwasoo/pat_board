@@ -280,6 +280,7 @@ def build_family_board(explicit=None):
             models = executable.parent/'tessdata'
         copy_models(models,bundle/'ocr/tessdata',('eng',))
         subprocess.run([str(bundle/APP_EXE),'--check-runtime'],check=True,timeout=90)
+        subprocess.run([str(bundle/APP_EXE),'--check-drawing-model'],check=True,timeout=120)
         subprocess.run([str(bundle/'ocr/tesseract/tesseract.exe'), '--version'],
                        check=True, timeout=30)
         publish_bundle(bundle,target)

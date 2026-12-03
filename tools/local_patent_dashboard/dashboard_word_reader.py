@@ -1,5 +1,6 @@
 """Patent sections and figure links derived from a single local Word manuscript."""
 from functools import lru_cache
+from io import BytesIO
 import os
 import re
 import struct
@@ -8,6 +9,7 @@ import threading
 import unicodedata
 
 from dashboard_documents import ocr_command, run_tesseract
+from dashboard_drawing_model import drawing_text
 from dashboard_patent_text import CLAIM_HEADING, parse_claims, part_references
 from dashboard_word import read_word
 
@@ -245,11 +247,44 @@ def recognize_labels(command, image):
     return labels
 
 
+@lru_cache(maxsize=128)
+def word_model_labels(image):
+    from PIL import Image
+
+    with Image.open(BytesIO(image)) as original:
+        width, height = original.size
+    labels = []
+    for quad, text, score in drawing_text(image):
+        key = unicodedata.normalize('NFKC',text).strip(' ()（）.,:;').upper()
+        if score < .7 or not PART_KEY.fullmatch(key):
+            continue
+        xs,ys = zip(*quad)
+        x0,x1 = max(0,min(xs)), min(width,max(xs))
+        y0,y1 = max(0,min(ys)), min(height,max(ys))
+        if x1 > x0 and y1 > y0:
+            labels.append({'key':key,'x':float(x0/width),'y':float(y0/height),
+                           'w':float((x1-x0)/width),'h':float((y1-y0)/height),
+                           'confidence':round(100*score,1)})
+    return sorted(labels,key=lambda label:label['confidence'],reverse=True)
+
+
 def image_labels(image):
+    notice = ''
+    try:
+        primary = word_model_labels(image)
+    except Exception:
+        # A source install can still use its existing local Tesseract engine.
+        primary = []
+        notice = '本机 PP-OCRv4 模型未能运行。'
     command = tuple(ocr_command(('eng',)))
     if not command:
-        return {'labels':[], 'notice':'本机未配置 Tesseract，仍可按附图编号与正文互跳。'}
+        return {'labels':primary,'notice':notice}
     try:
-        return {'labels':recognize_labels(command,image), 'notice':''}
+        secondary = recognize_labels(command,image)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        return {'labels':[], 'notice':str(exc)}
+        return {'labels':primary,'notice':notice and str(exc)}
+    # Prefer the learned detector at the same location, while keeping alternate
+    # readings for the manuscript matcher and Tesseract-only candidates.
+    labels = primary+[label for label in secondary
+                      if not any(other['key']==label['key'] and overlaps(label,other) for other in primary)]
+    return {'labels':labels,'notice':''}

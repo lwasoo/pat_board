@@ -81,7 +81,7 @@ def build_source_kit(tesseract):
             '此目录包含完整源码和 Windows x64 编译依赖。\n'
             '修改 tools/local_patent_dashboard 内的 Python、HTML、JS、CSS 后，双击根目录 build.bat。\n'
             '输出程序位于 outputs/单机版专利看板。\n'
-            'Python、PyInstaller、PyMuPDF、OCR 引擎、DLL 和模型已附带，无需安装。\n'
+            'Python、PyInstaller、PP-OCRv4、Tesseract、DLL 和模型已附带，无需安装。\n'
             '换电脑时复制整个目录，包括 .build-python 和 ocr。\n'
             '已有台账及上传文件请保留在运行程序旁的 data 中。\n', encoding='utf-8-sig')
         env = os.environ.copy()
@@ -99,7 +99,7 @@ def build_source_kit(tesseract):
         env['PIP_NO_INDEX'] = '1'
         python = python_home / 'python.exe'
         subprocess.run([str(python), '-c',
-                        'import sys, pathlib, PyInstaller, pymupdf; '
+                        'import sys, pathlib, PyInstaller, rapidocr_onnxruntime; '
                         'assert pathlib.Path(sys.prefix).resolve() == pathlib.Path(sys.executable).resolve().parent'],
                        cwd=kit, env=env, check=True)
         powershell = system_root / 'System32/WindowsPowerShell/v1.0/powershell.exe'

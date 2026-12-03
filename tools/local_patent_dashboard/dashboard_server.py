@@ -334,6 +334,17 @@ def existing_server(url: str) -> bool:
 
 
 def main() -> None:
+    if "--check-drawing-model" in sys.argv:
+        from io import BytesIO
+        from PIL import Image, ImageDraw, ImageFont
+        from dashboard_word_reader import word_model_labels
+
+        sample=Image.new('RGB',(320,160),'white')
+        ImageDraw.Draw(sample).text((112,56),'116B',font=ImageFont.load_default(size=36),fill='black')
+        png=BytesIO()
+        sample.save(png,format='PNG')
+        labels=word_model_labels(png.getvalue())
+        raise SystemExit(0 if any(label['key']=='116B' and label['w']>0 for label in labels) else 1)
     if "--check-runtime" in sys.argv:
         from dashboard_word_reader import word_reader
         import tempfile

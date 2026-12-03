@@ -152,3 +152,16 @@ class FamilyBoardTests(unittest.TestCase):
         with patch('dashboard_families.image_labels',return_value={'labels':[],'notice':'OCR unavailable'}):
             self.assertEqual(self.req('/api/family',action='word-labels',**options)['labels'],[updated])
         self.assertEqual(self.req('/api/family',action='word-image',**options),png)
+
+    def test_automatic_word_box_without_tesseract(self):
+        source, _ = numbered_word()
+        record = self.req('/api/family',{'applicationNumber':'US3','title':'Core'},
+                          action='member')['id']
+        self.req('/api/files',source,action='upload',id=record,path='一年期定稿',name='main.docx')
+        predicted = {'key':'Q1','x':0.2,'y':0.05,'w':0.1,'h':0.1,'confidence':99.2}
+        with (patch('dashboard_word_reader.word_model_labels',return_value=[predicted]) as model,
+              patch('dashboard_word_reader.ocr_command',return_value=[])):
+            result = self.req('/api/family',id=record,path='一年期定稿/main.docx',image=0,action='word-labels')
+        model.assert_called_once()
+        self.assertEqual(result['labels'],[predicted])
+        self.assertEqual(result['notice'],'')

@@ -1,20 +1,22 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+
 root = Path(SPECPATH)
 a = Analysis(
     [str(root / "local_dashboard.py")],
     pathex=[str(root)],
-    binaries=[],
+    binaries=collect_dynamic_libs("onnxruntime"),
     datas=[
         (str(root / "static"), "static"),
         (str(root / "third_party/word_ole/LICENSE.txt"), "third_party/word_ole"),
-    ],
+    ] + collect_data_files("rapidocr_onnxruntime"),
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['pymupdf','fitz','rapidocr_onnxruntime','onnxruntime','numpy','cv2','PIL'],
+    excludes=['pymupdf','fitz'],
     noarchive=False,
     optimize=0,
 )
