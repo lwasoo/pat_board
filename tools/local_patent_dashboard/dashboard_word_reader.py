@@ -1,6 +1,8 @@
 """Patent sections and figure links derived from a single local Word manuscript."""
 from functools import lru_cache
+import os
 import re
+import struct
 import subprocess
 import threading
 import unicodedata
@@ -16,10 +18,19 @@ CHAPTER = re.compile(r'^(?:技术领域|背景技术|发明内容|实用新型�
 CLAIMS = re.compile(r'^(?:权\s*利\s*要\s*求\s*书?|claims?)\s*[:：]?$', re.I)
 ABSTRACT = re.compile(r'^(?:说明书摘要|摘要(?:附图)?|abstract(?: of the disclosure)?)\s*[:：]?$', re.I)
 DRAWINGS = re.compile(r'^(?:说明书附图|附图|(?:patent )?drawings)\s*[:：]?$', re.I)
-FIG = re.compile(r'(?:图\s*|\bfig(?:ure)?\.?\s*)([0-9]{1,3}[A-Z]?)(?![A-Za-z0-9])', re.I)
+FIG_PREFIX = r'(?:图\s*|\bfig(?:ure)?s?\.?\s*)'
+FIG = re.compile(FIG_PREFIX + r'([0-9]{1,3}[A-Z]?)(?![A-Za-z0-9])', re.I)
+FIG_CONTINUATION = re.compile(
+    r'\s*(?P<separator>through\b|to\b|and\b|or\b|至|到|及|与|和|、|[,，/–—-])\s*'
+    rf'(?P<mention>(?:{FIG_PREFIX})?(?P<number>[0-9]{{1,3}}[A-Z]?|[A-Z]))(?![A-Za-z0-9])', re.I)
+FIG_RANGE = re.compile(r'(?:至|到|through|to|[-–—])', re.I)
 CLAIM = re.compile(r'^(\d{1,3})\s*[、.．)）]\s*(?!\d)(\S.*)', re.S)
 NUMBER = re.compile(r'^\s*([\[【]\s*\d+\s*[\]】])\s*')
-PART = re.compile(r'(?<![A-Za-z0-9.])\d{1,5}[A-Z]?(?![A-Za-z0-9]|\.\d)', re.I)
+COMPONENT_CODE = r'(?:[A-Z]{1,3}\d{1,4}[A-Z]?|[CIV](?:IN|OUT|REF|CC|DD)|CO)'
+PART_KEY = re.compile(rf'(?:\d{{1,5}}[A-Z]?|{COMPONENT_CODE})', re.I)
+PART = re.compile(rf'(?<![A-Za-z0-9.]){PART_KEY.pattern}(?![A-Za-z0-9]|\.\d)', re.I)
+NON_COMPONENT = re.compile(r'权利要求\s*$|(?:\b(?:claims?|embodiments?|pages?|sheets?)\s*)$', re.I)
+UNIT = re.compile(r'\s*(?:[%％°]|[mk]?(?:Hz|V|A|Ω)\b|mm\b|年|月|日)', re.I)
 ENGINE_SLOTS = threading.BoundedSemaphore(2)
 
 
@@ -96,22 +107,43 @@ def grouped_claims(rows):
     return groups
 
 
-def paragraph(i, text, label, figure_keys, parts):
-    figures = list(FIG.finditer(text))
-    links = [(m.start(),m.end(),'figure',m[1].upper()) for m in figures if m[1].upper() in figure_keys]
-    mentions = list(dict.fromkeys(m[1].upper() for m in figures))
-    for first, last in zip(figures, figures[1:]):
-        if re.fullmatch(r'\s*(?:至|到|through|to|[-–—])\s*', text[first.end():last.start()], re.I):
-            ordered = sorted(figure_keys, key=lambda k:(int(re.match(r'\d+',k)[0]),k))
-            if first[1].upper() in ordered and last[1].upper() in ordered:
-                start, end = (ordered.index(m[1].upper()) for m in (first,last))
-                mentions.extend(k for k in ordered[start:end+1] if k not in mentions)
+def figure_references(text, keys):
+    """Recognize explicit captions and abbreviations such as FIGS. 2A to 2C."""
+    spans, mentions, end = [], [], 0
+    for head in FIG.finditer(text):
+        if head.start() < end:
+            continue
+        first = head[1].upper()
+        mentions.append(first)
+        spans.append((head.start(),head.end(),first))
+        end, current = head.end(), first
+        while match := FIG_CONTINUATION.match(text, end):
+            number = match['number'].upper()
+            if number.isalpha():
+                number = re.match(r'\d+', current)[0]+number
+            if number not in keys:
+                break
+            spans.append((match.start('mention'),match.end(),number))
+            if FIG_RANGE.fullmatch(match['separator']) and current in keys:
+                start, finish = sorted((keys.index(current),keys.index(number)))
+                mentions.extend(keys[start:finish+1])
+            else:
+                mentions.append(number)
+            end, current = match.end(), number
+    return spans, list(dict.fromkeys(mentions))
+
+
+def paragraph(i, text, label, figure_keys, image_keys, parts):
+    figures, mentions = figure_references(text, figure_keys)
+    links = [(start,end,'figure',key) for start,end,key in figures if key in image_keys]
     for m in PART.finditer(text):
         key = m[0].upper()
-        prefix = text[max(0,m.start()-16):m.start()]
-        if (key in parts and not any(f.start() <= m.start() < f.end() for f in figures)
-                and not re.search(r'权利要求\s*$|\bclaims?\s*$',prefix,re.I)
-                and not re.match(r'\s*(?:[%％]|°|MHz\b|kHz\b|mV\b|V\b|mA\b|mm\b)',text[m.end():],re.I)):
+        prefix = text[max(0,m.start()-24):m.start()]
+        if any(start <= m.start() < end for start,end,_ in figures) or NON_COMPONENT.search(prefix):
+            continue
+        if UNIT.match(text[m.end():]):
+            continue
+        if key in parts or key[0].isalpha():
             links.append((m.start(),m.end(),'part',key))
     segments, pos = [], 0
     for start,end,kind,key in sorted(links):
@@ -124,6 +156,19 @@ def paragraph(i, text, label, figure_keys, parts):
     return {'id':i,'label':label,'segments':segments,'figures':mentions}
 
 
+def media_dimensions(mime, data):
+    # These Word rasters expose size in their headers. Sizing the HTML image
+    # before it loads keeps scroll offsets stable when jumping many figures.
+    if mime == 'image/png' and len(data) >= 24 and data[12:16] == b'IHDR':
+        return struct.unpack_from('>II', data, 16)
+    if mime == 'image/gif' and len(data) >= 10 and data.startswith(b'GIF'):
+        return struct.unpack_from('<HH', data, 6)
+    if mime == 'image/bmp' and len(data) >= 26 and data.startswith(b'BM'):
+        width, height = struct.unpack_from('<ii', data, 18)
+        return width, abs(height)
+    return None
+
+
 @lru_cache(maxsize=4)
 def read_version(path, modified, changed, size):
     rows, media = read_word(path, include_media=True)
@@ -132,16 +177,18 @@ def read_version(path, modified, changed, size):
     parts = {r['number'].upper() for r in part_references(
         [{'text':t} for group in claims for _,_,t in group['paragraphs']],
         '\n'.join(r.text for _,r in description))}
-    keys = {f['key'] for f in figures if f['images'] and f['key'][0].isdigit()}
+    keys = list(dict.fromkeys(f['key'] for f in figures if f['key'][0].isdigit()))
+    image_keys = {f['key'] for f in figures if f['images']}
+    dimensions = [media_dimensions(mime, raw) for mime,raw in media]
     spec = []
     for i,row in description:
         label, text = row.number, row.text
         if (m := NUMBER.match(text)):
             label, text = m[1], text[m.end():]
-        spec.append(paragraph(i,text,label,keys,parts))
+        spec.append(paragraph(i,text,label,keys,image_keys,parts))
     for group in claims:
-        group['paragraphs'] = [paragraph(i,t,'',keys,parts) for i,_,t in group['paragraphs']]
-    return {'claims':claims,'description':spec,'figures':figures}, media
+        group['paragraphs'] = [paragraph(i,t,'',keys,image_keys,parts) for i,_,t in group['paragraphs']]
+    return {'claims':claims,'description':spec,'figures':figures,'imageSizes':dimensions}, media
 
 
 def word_reader(path):
@@ -149,12 +196,13 @@ def word_reader(path):
     return read_version(path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
 
 
-@lru_cache(maxsize=256)
-def recognize_labels(command, image):
+def tesseract_labels(command, image, mode):
+    env = os.environ.copy()
+    env.setdefault('OMP_THREAD_LIMIT','1')
     with ENGINE_SLOTS:
-        result = run_tesseract([*command, 'stdin', 'stdout', '-l', 'eng', '--psm', '11',
+        result = run_tesseract([*command, 'stdin', 'stdout', '-l', 'eng', '--psm', str(mode),
                                 '-c', 'tessedit_char_whitelist=0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',
-                                'tsv'], input=image, capture_output=True, timeout=15,
+                                'tsv'], input=image, capture_output=True, timeout=15, env=env,
                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if result.returncode:
         raise ValueError('本机附图标号识别失败，请检查 Tesseract 及英文模型。')
@@ -167,10 +215,33 @@ def recognize_labels(command, image):
         if level == '1':
             width, height = int(w), int(h)
         text = unicodedata.normalize('NFKC',raw).upper()
-        if (level == '5' and width and height and float(confidence) >= 20
-                and re.fullmatch(r'\d{1,5}[A-Z]?',text)):
-            labels.append({'key':text,'x':int(x)/width,'y':int(y)/height,
-                           'w':int(w)/width,'h':int(h)/height})
+        if level != '5' or not width or not height or not PART_KEY.fullmatch(text) or float(confidence) < 40:
+            continue
+        w,h = int(w),int(h)
+        if not w or not h or (len(text)==1 and not 0.15 <= w/h <= 1):
+            continue
+        labels.append({'key':text,'x':int(x)/width,'y':int(y)/height,
+                       'w':w/width,'h':h/height,'confidence':float(confidence)})
+    return labels
+
+
+def overlaps(a,b):
+    w = min(a['x']+a['w'], b['x']+b['w']) - max(a['x'],b['x'])
+    h = min(a['y']+a['h'], b['y']+b['h']) - max(a['y'],b['y'])
+    return w > 0 and h > 0 and w*h >= 0.6*min(a['w']*a['h'],b['w']*b['h'])
+
+
+@lru_cache(maxsize=256)
+def recognize_labels(command, image):
+    sparse = tesseract_labels(command,image,11)
+    block = tesseract_labels(command,image,6)
+    # A compact sequence of labels next to circuit traces can be skipped by
+    # sparse segmentation. Keep one box per reading so the reader can match it
+    # against the actual manuscript text.
+    labels = []
+    for label in sorted(sparse+block,key=lambda l:l['confidence'],reverse=True):
+        if not any(label['key'] == b['key'] and overlaps(label,b) for b in labels):
+            labels.append(label)
     return labels
 
 

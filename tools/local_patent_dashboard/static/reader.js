@@ -147,7 +147,9 @@ async function attachments(ticket){
 }
 async function render(){
   const ticket=++generation;
+  wordView?.drawing?.observer.disconnect();
   wordView=null;
+  document.querySelector('.panel').classList.remove('drawing-panel');
   const url=new URL(location.href);
   url.searchParams.set('tab',tab);
   history.replaceState(null,'',url);

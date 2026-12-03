@@ -32,11 +32,13 @@ def numbered_word():
     document = ET.Element(W+'document')
     body = ET.SubElement(document, W+'body')
     for text, number, image in [
-        ('BACKGROUND',False,False),('The magnetic core 100 is shown in FIG. 1.',True,False),
+        ('BACKGROUND',False,False),
+        ('The magnetic core 100 and switch Q1 are shown in FIGS. 1 through 2A.',True,False),
         ('WHAT IS CLAIMED IS:',False,False),('1. A magnetic core (100).',False,False),
         ('2. The core of claim 1, comprising a winding.',False,False),
         ('ABSTRACT',False,False),('An abstract outside the claims.',False,False),
         ('Drawings',False,False),('',False,True),('FIG. 1',False,False),
+        ('',False,True),('FIG. 2A',False,False),
     ]:
         p = ET.SubElement(body,W+'p')
         if number:
@@ -117,9 +119,14 @@ class FamilyBoardTests(unittest.TestCase):
                          [(1,'independent',[]),(2,'dependent',[1])])
         numbered = data['description'][1]
         self.assertEqual(numbered['label'],'[0001]')
-        self.assertIn(['FIG. 1','figure','1'],numbered['segments'])
+        self.assertEqual(numbered['figures'],['1','2A'])
+        self.assertIn(['FIGS. 1','figure','1'],numbered['segments'])
+        self.assertIn(['2A','figure','2A'],numbered['segments'])
         self.assertIn(['100','part','100'],numbered['segments'])
-        self.assertEqual(data['figures'],[{'key':'1','label':'FIG. 1','images':[0]}])
+        self.assertIn(['Q1','part','Q1'],numbered['segments'])
+        self.assertEqual(data['figures'],[{'key':'1','label':'FIG. 1','images':[0]},
+                                          {'key':'2A','label':'FIG. 2A','images':[0]}])
+        self.assertEqual(data['imageSizes'],[[1,1]])
         self.assertEqual(self.req('/api/family',action='word-image',image=0,**options),png)
         with self.assertRaises(urllib.error.HTTPError):
             self.req('/api/family',action='word-image',image=-1,**options)

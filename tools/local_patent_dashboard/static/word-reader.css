@@ -38,3 +38,22 @@
 .word-reader .tree ul{padding-left:10px}
 .word-reader .tree button{max-width:100%;overflow-wrap:anywhere;padding:5px 8px}
 @media(max-width:480px){.word-reader .split{grid-template-columns:minmax(0,1fr)}}
+.word-reader .drawing-panel{display:flex;flex-direction:column;overflow:hidden}
+.drawing-panel>.controls,.drawing-panel .word-sections,.drawing-panel .image-tools{flex:none}
+.drawing-panel #content,.drawing-panel .manuscript-body{display:flex;flex:1;min-height:0;flex-direction:column}
+.image-tools{gap:6px;margin:0 0 8px}
+.drawing-help{color:#526963;font-size:12px}
+.drawing-scroll{position:relative;min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.drawing-card{padding:10px 0;border-bottom:1px solid #d8e1de}
+.drawing-heading{position:sticky;left:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.drawing-heading button{font-size:13px;padding:3px 8px}
+.drawing-heading .drawing-caption{color:#175846;font-weight:600}
+.drawing-chips{display:flex;flex-wrap:wrap;gap:4px}
+.drawing-chips .drawing-chip{color:#175846;border-color:#c7ddd3;border-radius:10px}
+.drawing-chips .selected-ref{border-color:#137466;background:#dcefe8}
+.drawing-notice{position:sticky;left:0;font-size:13px}
+.drawing-scroll .drawing-image{width:calc(100% * var(--drawing-zoom,1));max-width:none;margin:8px 0 0}
+.drawing-scroll .drawing-image-link{display:block;width:100%;padding:0;border:0;border-radius:0;text-align:left;cursor:pointer}
+.drawing-scroll .drawing-image img{width:100%;height:auto}
+.drawing-scroll .drawing-image img.unknown-size:not([src]){aspect-ratio:4/3}
+.drawing-scroll .drawing-label{min-width:16px;min-height:16px;transform:translate(-1px,-1px)}
