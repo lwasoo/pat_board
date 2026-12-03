@@ -1,4 +1,5 @@
 """Local family register, manuscript selection, and text review regression tests."""
+import base64
 import io
 import json
 import tempfile
@@ -15,6 +16,7 @@ from xml.sax.saxutils import escape
 import dashboard_config as cfg
 from dashboard_database import initialize_database
 from dashboard_server import PatentHandler, ThreadingHTTPServer
+from dashboard_word import A, R, W
 
 
 def word(text):
@@ -22,6 +24,44 @@ def word(text):
     with zipfile.ZipFile(buf,'w') as z:
         z.writestr('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'+escape(text)+'</w:t></w:r></w:p></w:body></w:document>')
     return buf.getvalue()
+
+
+def numbered_word():
+    from xml.etree import ElementTree as ET
+
+    document = ET.Element(W+'document')
+    body = ET.SubElement(document, W+'body')
+    for text, number, image in [
+        ('BACKGROUND',False,False),('The magnetic core 100 is shown in FIG. 1.',True,False),
+        ('WHAT IS CLAIMED IS:',False,False),('1. A magnetic core (100).',False,False),
+        ('2. The core of claim 1, comprising a winding.',False,False),
+        ('ABSTRACT',False,False),('An abstract outside the claims.',False,False),
+        ('Drawings',False,False),('',False,True),('FIG. 1',False,False),
+    ]:
+        p = ET.SubElement(body,W+'p')
+        if number:
+            props = ET.SubElement(ET.SubElement(p,W+'pPr'),W+'numPr')
+            ET.SubElement(props,W+'numId',{W+'val':'1'})
+        run = ET.SubElement(p,W+'r')
+        if text:
+            ET.SubElement(run,W+'t').text = text
+        if image:
+            ET.SubElement(run,A+'blip',{R+'embed':'rId1'})
+    png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/43sAAAAASUVORK5CYII=')
+    numbering = ET.Element(W+'numbering')
+    abstract = ET.SubElement(numbering,W+'abstractNum',{W+'abstractNumId':'0'})
+    level = ET.SubElement(abstract,W+'lvl',{W+'ilvl':'0'})
+    ET.SubElement(level,W+'numFmt',{W+'val':'custom',W+'format':'0001, 0002, 0003, ...'})
+    ET.SubElement(level,W+'lvlText',{W+'val':'[%1]'})
+    num = ET.SubElement(numbering,W+'num',{W+'numId':'1'})
+    ET.SubElement(num,W+'abstractNumId',{W+'val':'0'})
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer,'w') as archive:
+        archive.writestr('word/document.xml',ET.tostring(document))
+        archive.writestr('word/numbering.xml',ET.tostring(numbering))
+        archive.writestr('word/media/drawing.png',png)
+        archive.writestr('word/_rels/document.xml.rels','<Relationships><Relationship Id="rId1" Type="test/image" Target="media/drawing.png"/></Relationships>')
+    return buffer.getvalue(), png
 
 
 class FamilyBoardTests(unittest.TestCase):
@@ -64,3 +104,22 @@ class FamilyBoardTests(unittest.TestCase):
         self.assertEqual(self.req('/api/files',id=last,action='preview',path='授权版/grant.pdf'),b'%PDF-1.7')
         with self.assertRaises(urllib.error.HTTPError):
             self.req('/api/reader/prepare',{},id=last)
+
+
+    def test_structured_word_sections_use_word_numbering_and_local_figure(self):
+        source, png = numbered_word()
+        record = self.req('/api/family',{'applicationNumber':'US1','title':'Core'},
+                          action='member')['id']
+        self.req('/api/files',source,action='upload',id=record,path='一年期定稿',name='main.docx')
+        options = dict(id=record, path='一年期定稿/main.docx')
+        data = self.req('/api/family',action='word-reader',**options)
+        self.assertEqual([(c['number'],c['kind'],c['dependencies']) for c in data['claims']],
+                         [(1,'independent',[]),(2,'dependent',[1])])
+        numbered = data['description'][1]
+        self.assertEqual(numbered['label'],'[0001]')
+        self.assertIn(['FIG. 1','figure','1'],numbered['segments'])
+        self.assertIn(['100','part','100'],numbered['segments'])
+        self.assertEqual(data['figures'],[{'key':'1','label':'FIG. 1','images':[0]}])
+        self.assertEqual(self.req('/api/family',action='word-image',image=0,**options),png)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.req('/api/family',action='word-image',image=-1,**options)

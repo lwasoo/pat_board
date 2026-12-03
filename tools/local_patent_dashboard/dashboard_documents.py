@@ -66,7 +66,7 @@ def render_for_ocr(page):
     return render_page(page, scale)
 
 
-def ocr_command():
+def ocr_command(languages=("chi_sim", "eng")):
     configured = os.environ.get("PATENT_TESSERACT_CMD", "").strip().strip('"')
     portable = settings.app_dir() / "ocr/tesseract/tesseract.exe"
     executable = str(portable) if not configured and sys.platform == "win32" and portable.is_file() else shutil.which(configured or "tesseract")
@@ -87,7 +87,7 @@ def ocr_command():
     model_dir = os.environ.get("PATENT_TESSDATA_DIR")
     if not model_dir:
         for directory in (settings.app_dir() / "ocr/tessdata", settings.resource_path("ocr/tessdata")):
-            if (directory / "chi_sim.traineddata").is_file() and (directory / "eng.traineddata").is_file():
+            if all((directory / f"{language}.traineddata").is_file() for language in languages):
                 model_dir = str(directory)
                 break
     command = [executable]

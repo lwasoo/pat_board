@@ -335,14 +335,17 @@ def existing_server(url: str) -> bool:
 
 def main() -> None:
     if "--check-runtime" in sys.argv:
-        from dashboard_word import paragraphs
+        from dashboard_word_reader import word_reader
         import tempfile
         from pathlib import Path
         with tempfile.TemporaryDirectory() as directory:
             sample = Path(directory)/'校验.docx'
             with zipfile.ZipFile(sample,'w') as archive:
                 archive.writestr('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>稿件</w:t></w:r></w:p></w:body></w:document>')
-            raise SystemExit(0 if paragraphs(sample)==['稿件'] and (settings.STATIC_DIR/'dossier-common.js').is_file() else 1)
+            document, _ = word_reader(sample)
+            ready = document['description'][0]['segments'] == [['稿件']] and all(
+                (settings.STATIC_DIR/name).is_file() for name in ('dossier-common.js','word-manuscript.js'))
+            raise SystemExit(0 if ready else 1)
     if "--check-reminders" in sys.argv:
         return
     config = load_config()

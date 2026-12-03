@@ -123,11 +123,20 @@ class WindowsBundleTests(unittest.TestCase):
                 bundle.validate_runtime(stage)
 
     def test_runtime_probe_does_not_start_service_or_create_database(self):
-        for ready,code in [({'pdf':True,'ocr':True},0),({'pdf':True,'ocr':False},1)]:
-            with self.subTest(code=code), patch.object(server.sys,'argv',['app','--check-runtime']), patch.object(server,'capabilities',return_value=ready), patch.object(server,'initialize_database') as database, patch.object(server,'ThreadingHTTPServer') as http:
-                with self.assertRaises(SystemExit) as result:server.main()
-                self.assertEqual(result.exception.code,code)
-                database.assert_not_called();http.assert_not_called()
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp)
+            (assets/'dossier-common.js').touch()
+            (assets/'word-manuscript.js').touch()
+            for static_dir, code in [(assets,0),(assets/'empty',1)]:
+                with (self.subTest(code=code), patch.object(server.sys,'argv',['app','--check-runtime']),
+                      patch.object(server.settings,'STATIC_DIR',static_dir),
+                      patch.object(server,'initialize_database') as database,
+                      patch.object(server,'ThreadingHTTPServer') as http):
+                    with self.assertRaises(SystemExit) as result:
+                        server.main()
+                    self.assertEqual(result.exception.code,code)
+                    database.assert_not_called()
+                    http.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

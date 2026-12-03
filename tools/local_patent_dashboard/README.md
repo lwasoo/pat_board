@@ -4,6 +4,6 @@
 
 首页、归档步骤和 Windows 打包方式见[仓库使用说明](../../README.md)。程序和源文件都在本机处理。数据库与专利资料保存在 `data` 下，备份时复制完整目录。
 
-本版使用 `dashboard_families.py` 管理家族、主稿与前案选择；`dashboard_word.py` 读取 Word 主文档并比较段落；`dashboard_file_lab.py` 管理文件、目录和预览。旧 PDF 保留在原有记录下。原版的 OCR 与在线检索模块仅供历史开发测试。
+本版使用 `dashboard_families.py` 管理家族、主稿与前案选择；`dashboard_word.py` 读取 Word 主文档、编号及内嵌位图，并比较段落；`dashboard_word_reader.py` 组织阅读分节和本机附图标号；`dashboard_file_lab.py` 管理文件、目录和预览。旧 PDF 保留在原有记录下。原版的 OCR 与在线检索模块仅供历史开发测试。
 
 在本目录运行 `python -m unittest test_family_board test_backend` 验证离线工作流程，运行 `python local_dashboard.py --check-runtime` 检查 Word 解析和静态资源。

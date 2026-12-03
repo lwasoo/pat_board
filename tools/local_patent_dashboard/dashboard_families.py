@@ -11,15 +11,16 @@ from dashboard_database import connect, upsert_patent
 from dashboard_file_lab import inspect, resolve, entries
 from dashboard_local_items import keyword_list
 from dashboard_word import changes, paragraphs
+from dashboard_word_reader import image_labels, word_reader
 
 
 def members(conn):
     return [dict(row) for row in conn.execute("""
         SELECT id,'ledger' scope,coalesce(nullif(family_number,''),application_number) family,
                family_name familyName,title,application_number number,publication_number publication,
-               application_date filed,inventors,legal_status status,tags FROM patents
+               application_date filed,inventors,legal_status status,tags,country_region region FROM patents
         UNION ALL SELECT id,'library',coalesce(nullif(family_number,''),'未归档文献'),'未归档文献',
-               title,publication_number,publication_number,'','','',tags FROM reading_items
+               title,publication_number,publication_number,'','','',tags,'' FROM reading_items
         ORDER BY filed,number""")]
 
 
@@ -107,6 +108,26 @@ def handle_family(handler, method):
                 data={'sheets':{name:[r[:40] for r in rows[:200]] for name,rows in xlsx_matrices(path.read_bytes()).items()}}
             elif method=='GET' and op=='word':
                 data={'paragraphs':manuscript(record_id,scope,q['path'])}
+            elif method=='GET' and op in ('word-reader', 'word-image', 'word-labels'):
+                root, _, _ = inspect(record_id, scope=='library')
+                document, media = word_reader(resolve(root, q['path']))
+                if op=='word-reader':
+                    data=document
+                else:
+                    image_id=int(q['image'])
+                    if not 0 <= image_id < len(media):
+                        raise ValueError('此 Word 中没有该附图。')
+                    mime, image=media[image_id]
+                    if op=='word-image':
+                        handler.send_response(200)
+                        handler.send_header('Content-Type', mime)
+                        handler.send_header('Content-Length', str(len(image)))
+                        handler.send_header('Cache-Control', 'no-store')
+                        handler.send_header('X-Content-Type-Options', 'nosniff')
+                        handler.end_headers()
+                        handler.wfile.write(image)
+                        return True
+                    data=image_labels(image)
             elif op in ('drafts','select','compare'):
                 all_members=members(conn)
                 current=next((m for m in all_members if m['scope']==scope and m['id']==record_id),None)
@@ -139,6 +160,8 @@ def handle_family(handler, method):
             else:
                 raise ValueError('未知操作。')
         handler.json_response(data)
+    except (BrokenPipeError, ConnectionResetError):
+        return True
     except (KeyError,ValueError,TypeError,OSError,sqlite3.Error,zipfile.BadZipFile,ParseError) as exc:
         handler.json_response({'error':str(exc)},400)
     return True

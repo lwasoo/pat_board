@@ -5,7 +5,7 @@ function render(){
   const display=family?family.members:families;
   const headers=family?['专利名称','申请号 / 公开号','申请日','发明人','状态','标签']:['家族编号','简要名称','最早申请日','发明人','成员数','标签'];
   el('head').innerHTML='<tr>'+headers.map(t=>'<th>'+t+'</th>').join('')+'</tr>';
-  const rows=display.filter(r=>[r.number,r.name,r.title,r.publication,r.inventors,r.tags,...(r.members||[]).map(m=>[m.title,m.number,m.tags].join(' '))].join(' ').toLowerCase().includes(term));
+  const rows=display.filter(r=>[r.number,r.name,r.title,r.publication,r.inventors,r.tags,...(r.members||[]).map(m=>[m.title,m.number,m.publication,m.tags].join(' '))].join(' ').toLowerCase().includes(term));
   el('rows').innerHTML=rows.map(r=>{
     const href=family?'/reader.html?'+qs({id:r.id,library:Number(r.scope==='library')}):'/?'+qs({family:r.number});
     const link=t=>'<a href="'+escapeText(href)+'">'+escapeText(t)+'</a>';
@@ -19,6 +19,7 @@ async function load(){
   el('back').hidden=!family;el('archive').hidden=!family;el('edit').hidden=!family;el('add').textContent=family?'添加专利':'新建家族';
   el('title').textContent=family?family.name:'专利家族';
   el('summary').textContent=family?'家族 '+family.number+' · '+family.members.length+' 项专利':families.length+' 个家族';
+  el('familyTags').innerHTML=badges(family?.tags);
   render();
 }
 function profile(f){
@@ -30,7 +31,7 @@ function profile(f){
 el('edit').onclick=()=>profile(family);
 el('add').onclick=()=>{
   if(!family)return profile(null);
-  editForm('添加家族专利',[['applicationNumber','申请号','','text',true],['title','专利名称','','text',true],['applicationDate','申请日','','date'],['inventors','发明人',family.inventors]],async data=>{
+  editForm('添加家族专利',[['applicationNumber','申请号','','text',true],['title','专利名称','','text',true],['publicationNumber','公开号'],['applicationDate','申请日','','date'],['inventors','发明人',family.inventors]],async data=>{
     await json('/api/family?action=member',bodyOptions({...data,familyNumber:family.number,familyName:family.name}));await load();
   });
 };
@@ -50,10 +51,21 @@ el('batch').onchange=event=>{
   const jobs=chosen.map(file=>{
     const name=file.name, upper=name.toUpperCase();
     const dates=name.match(/20\d{6}/g)||[];
-    const matches=family.members.filter(m=>(m.publication && upper.includes(m.publication.toUpperCase())) ||
-      (m.number && upper.includes(m.number.toUpperCase())) || (dates.length && m.filed?.replaceAll('-','')===dates.at(-1)));
+    const named=family.members.filter(m=>(m.publication && upper.includes(m.publication.toUpperCase())) ||
+      (m.number && upper.includes(m.number.toUpperCase())));
+    const isWord=/\.(doc|docx)$/i.test(name);
+    const dated=family.members.filter(m=>dates.length && m.filed?.replaceAll('-','')===dates.at(-1));
+    let matches=named.length?named:dated;
+    if(!named.length && isWord && dated.length>1){
+      const normalize=text=>text.replace(/^AN? /i,'').toUpperCase();
+      const title=normalize(name.replace(/^.*?-\d{8}(?:-\d{8})*-\d+-/,'').replace(/\.docx?$/i,''));
+      const byTitle=dated.filter(m=>normalize(m.title)===title);
+      const byLanguage=dated.filter(m=>m.region===(/[㐀-鿿]/.test(title)?'中国':'美国'));
+      if(byTitle.length===1)matches=byTitle;
+      else if(byLanguage.length===1)matches=byLanguage;
+    }
     let role='';
-    if(/\.(doc|docx)$/i.test(name))role=dates.length>=3?'一年期定稿':dates.length?'前案':'';
+    if(isWord)role=dates.length>=3?'一年期定稿':dates.length?'前案':'';
     if(/\.pdf$/i.test(name)){
       if(/(?:CN|US)\s*\d+\s*A\d?\b/i.test(name))role='公开版';
       else if(/(?:CN|US)\s*\d+\s*[BU]\d?\b/i.test(name))role='授权版';

@@ -13,3 +13,28 @@
 .word-reader.pane main{padding:0}.word-reader.pane #workspace{margin:0}
 .word-reader [hidden]{display:none}
 @media(max-width:760px){.word-reader:not(.pane):not(.window):not(.single) #workspace{grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 1fr;gap:8px}.word-reader #divider{display:none}.word-reader .heading h1{font-size:20px}.word-reader .panel{padding:12px}}
+.word-sections{gap:4px;margin:10px 0 16px;border-bottom:1px solid #d8e1de}
+.word-sections button{border:0;border-radius:5px 5px 0 0;padding:6px 11px}
+.claim-filters{gap:6px;margin-bottom:12px}
+.claim-filters button{font-size:13px;padding:4px 8px}
+.claim-filters [aria-pressed=true]{border-color:#126558;background:#edf6f2}
+.word-reader .word-paper{line-height:1.8}
+.claim{padding:10px 13px;margin-bottom:10px;border:1px solid #e1e9e5;border-left:3px solid #c6d7d0;border-radius:4px}
+.claim.independent{border-left-color:#126558;background:#f7fbf9}
+.claim h3{font-size:15px;font-weight:600;line-height:1.5;margin:0 0 6px;color:#183c37}
+.claim h3 .badge{font-weight:normal}
+.claim p:last-child{margin-bottom:0}
+.claim .claim-dependencies{color:#526963;font-size:13px;margin-bottom:7px}
+.paragraph-label{color:#526963;font-variant-numeric:tabular-nums}
+.word-ref{border:0;padding:0 2px;background:transparent;color:#126558;text-decoration:underline;text-underline-offset:3px;font:inherit}
+.word-ref:hover,.word-ref:focus,.selected-ref{background:#dcefe8}
+.drawing-image{position:relative;width:fit-content;max-width:100%;margin:10px auto}
+.drawing-image img{display:block;max-width:100%;height:auto}
+.drawing-label{position:absolute;color:transparent;line-height:0;padding:0;border:1px solid #137466;border-radius:2px;background:#27a38620}
+.drawing-label:hover,.drawing-label:focus,.drawing-label.jump-target{background:#27a38655;outline:2px solid #137466;z-index:1}
+.word-paragraph.jump-target,.claim.jump-target{background:#e4f3ec;outline:2px solid #7abb9e}
+.word-reader .preview{display:block;width:100%;height:min(68vh,760px);margin-top:6px}
+.word-reader .split{grid-template-columns:minmax(110px,26%) minmax(0,1fr);gap:10px}
+.word-reader .tree ul{padding-left:10px}
+.word-reader .tree button{max-width:100%;overflow-wrap:anywhere;padding:5px 8px}
+@media(max-width:480px){.word-reader .split{grid-template-columns:minmax(0,1fr)}}

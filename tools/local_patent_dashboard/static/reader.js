@@ -46,10 +46,6 @@ function paragraphs(target,lines){
   if(anchors.size)paper.prepend(outline);
   target.replaceChildren(lines.length?paper:node('p','文档中没有可提取的正文。'));
 }
-async function word(target,file,ticket){
-  const data=await json(endpoint('word',file));
-  if(ticket===generation)paragraphs(target,data.paragraphs);
-}
 async function choose(main,prior){
   await json(endpoint('select'),bodyOptions({main:main?.path||'',prior:prior?[prior.scope,prior.id,prior.path]:null}));await changed();
 }
@@ -58,14 +54,14 @@ async function showDraft(ticket){
   if(tab!=='前案原文')picker('选择一年期主稿',mains,main,f=>choose(f,prior));
   if(tab==='一年期定稿'){
     offerUpload('一年期定稿');
-    if(main)await word(el('content'),main,ticket);
+    if(main)await manuscriptView(main,ticket);
     else el('content').textContent=mains.length?'请选择这件专利的一年期主稿。':'上传一年期定稿（DOC 或 DOCX）后，在此阅读正文。';
     return;
   }
   picker('选择家族前案',all.filter(f=>!(f.id===id && f.scope===scope && f.path===main?.path)),prior,f=>choose(main,f));
   offerUpload('前案');
   if(tab==='前案原文'){
-    if(prior)await word(el('content'),prior,ticket);
+    if(prior)await manuscriptView(prior,ticket);
     else el('content').textContent='请选择或上传前案。';
     return;
   }
@@ -85,16 +81,21 @@ async function showDraft(ticket){
 async function attachments(ticket){
   if(tab!=='原有 PDF')offerUpload(tab);
   const role=tab,tree=node('aside','','tree'),viewer=node('section'),box=node('div','','split');
+  if(['审查','年费'].includes(role)){
+    const manage=node('a','管理'+role+'目录','btn');
+    manage.href='/files.html?'+qs({...context,path:role});
+    el('controls').append(manage);
+  }
   if(role==='年费' && scope==='ledger'){
     const feeData=await json('/api/fees');if(ticket!==generation)return;
     const fees=feeData.fees.filter(f=>f.patentId===id);
     const table=node('table');table.innerHTML='<thead><tr><th>费用</th><th>到期日</th><th>金额</th><th>状态</th></tr></thead><tbody>'+fees.map(f=>'<tr>'+[f.feeType,f.dueDate,[f.amount,f.currency].filter(v=>v!=null).join(' '),f.status].map(v=>'<td>'+escapeText(v)+'</td>').join('')+'</tr>').join('')+'</tbody>';
     if(fees.length)el('content').append(table);
   }
-  el('content').append(box);box.append(tree,viewer);
   let previewTicket=0;
   async function preview(file){
     const request=++previewTicket;viewer.replaceChildren();
+    if(!file)return;
     const download=node('a','下载 '+file.name);download.download=file.name;
     download.href=file.original?(scope==='library'?'/api/reader':'/api/patents')+'/document/file?id='+id:files(file.path,{action:'download'});
     viewer.append(download);
@@ -113,8 +114,19 @@ async function attachments(ticket){
       }
     }else viewer.append(node('p','此格式可下载后在本机打开。'));
   }
+  if(['公开版','授权版','原有 PDF'].includes(role)){
+    const pdfs=role==='原有 PDF'?[legacy]:(await json(files(role,{q:'.pdf'}))).items
+      .filter(f=>!f.folder && /\.pdf$/i.test(f.name));
+    if(ticket!==generation)return;
+    if(!pdfs.length){el('content').textContent='尚无 PDF';return;}
+    if(pdfs.length>1)picker('选择 PDF',pdfs.map(f=>({...f,label:f.path})),pdfs[0],preview);
+    el('content').append(viewer);
+    await preview(pdfs[0]);
+    return;
+  }
+  el('content').append(box);box.append(tree,viewer);
   async function branch(parent,path,first=false){
-    const rows=role==='原有 PDF'?[legacy]:(await json(files(path))).items;
+    const rows=(await json(files(path))).items;
     if(ticket!==generation)return;
     const list=node('ul');parent.replaceChildren(list);
     for(const f of rows){
@@ -126,22 +138,23 @@ async function attachments(ticket){
     }
     if(first){
       if(!rows.length)parent.textContent='尚无文件';
-      const file=rows.find(f=>!f.folder);if(file)await preview(file);
+      const file=rows.find(f=>!f.folder);
+      if(file)await preview(file);
+      else if(rows.length)viewer.textContent='展开目录并选择文件。';
     }
   }
   await branch(tree,role,true);
 }
 async function render(){
   const ticket=++generation;
+  wordView=null;
+  const url=new URL(location.href);
+  url.searchParams.set('tab',tab);
+  history.replaceState(null,'',url);
   el('tabs').replaceChildren();
   for(const name of [...roles,...(legacy?['原有 PDF']:[])]){
     const b=command(el('tabs'),name,()=>{
       tab=name;
-      if(mode==='pane' || mode==='window'){
-        const url=new URL(location.href);
-        url.searchParams.set('tab',name);
-        history.replaceState(null,'',url);
-      }
       return render();
     });
     if(name===tab)b.setAttribute('aria-current','page');
@@ -154,6 +167,7 @@ async function load(){
   const request=++refreshId;
   const [next,listing]=await Promise.all([json(endpoint('drafts')),json(files(''))]);
   if(request!==refreshId)return;
+  wordCache.clear();
   drafts=next;
   const m=drafts.member;
   el('back').href='/?'+qs({family:m.family});
@@ -200,14 +214,18 @@ if(mode==='pane' || mode==='window'){
   el('layoutToggle').hidden=true;
   el('popout').hidden=true;
 }else{
-  frame.src=sideURL('pane','前案比对');
+  const drawingURL=sideURL('pane','一年期定稿');
+  drawingURL.searchParams.set('section','附图');
+  frame.src=drawingURL;
   el('layoutToggle').onclick=()=>{
     const single=body.classList.toggle('single');
     el('layoutToggle').textContent=single?'双栏对照':'单栏阅读';
   };
   el('popout').onclick=()=>{
-    const section=new URLSearchParams(frame.contentWindow.location.search).get('tab')||'前案比对';
-    const popup=window.open(sideURL('window',section),'dossier-'+scope+'-'+id,'popup,width=1100,height=900,resizable=yes');
+    const state=new URLSearchParams(frame.contentWindow.location.search);
+    const url=sideURL('window',state.get('tab')||'一年期定稿');
+    url.searchParams.set('section',state.get('section')||'附图');
+    const popup=window.open(url,'dossier-'+scope+'-'+id,'popup,width=1100,height=900,resizable=yes');
     if(popup)popup.focus();
     else message(new Error('请允许此页面打开第二屏窗口。'));
   };

@@ -60,9 +60,9 @@ def copy_runtime(executable, target):
     return copied
 
 
-def copy_models(source, target):
+def copy_models(source, target, languages=('chi_sim','eng')):
     target.mkdir(parents=True, exist_ok=True)
-    for language in ('chi_sim', 'eng'):
+    for language in languages:
         path = source/(language+'.traineddata')
         if not path.is_file():
             raise ValueError(f'缺少 {language} 模型，请先运行 setup_ocr.py。')
@@ -262,7 +262,10 @@ def build(explicit=None, output=None, *, portable_zip=False):
     print(f'输出目录：{target}\n直接双击 EXE；保留 ocr 文件夹。')
 
 
-def build_family_board():
+def build_family_board(explicit=None):
+    executable = find_runtime(explicit)
+    if not executable:
+        raise ValueError('未找到本机 Tesseract 5，请用 -TesseractExe 指定路径。')
     target = REPO/'outputs/单机版专利看板'
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.family-build-', dir=target.parent) as temporary:
@@ -271,7 +274,14 @@ def build_family_board():
         subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
                         '--distpath', str(bundle), '--workpath', str(stage/'work'),
                         str(next(ROOT.glob('*.spec')))], cwd=REPO, check=True)
+        copy_runtime(executable,bundle/'ocr/tesseract')
+        models = ROOT/'ocr/tessdata'
+        if not (models/'eng.traineddata').is_file():
+            models = executable.parent/'tessdata'
+        copy_models(models,bundle/'ocr/tessdata',('eng',))
         subprocess.run([str(bundle/APP_EXE),'--check-runtime'],check=True,timeout=90)
+        subprocess.run([str(bundle/'ocr/tesseract/tesseract.exe'), '--version'],
+                       check=True, timeout=30)
         publish_bundle(bundle,target)
 
 
@@ -285,7 +295,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.family_board:
-            build_family_board()
+            build_family_board(args.tesseract)
             return 0
         if args.find_tesseract:
             executable = find_runtime(args.tesseract)

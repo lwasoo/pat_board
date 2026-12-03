@@ -24,7 +24,7 @@ def keyword_list(value):
         if name:
             names.setdefault(name.casefold(), name)
     if len(names) > 5:
-        raise ValueError('每篇专利最多保存 5 个关键词，请删除多余的关键词。')
+        raise ValueError('家族或专利各最多保存 5 个标签，请删除多余的标签。')
     return '，'.join(names.values())
 
 
