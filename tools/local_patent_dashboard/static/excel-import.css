@@ -1,0 +1,10 @@
+dialog.excel-import{width:min(620px,calc(100vw - 2rem));max-height:85vh;padding:0}
+.excel-import form{padding:22px}
+.excel-import h2{margin:0 0 12px}
+.excel-import ol{margin:0 0 14px;padding-left:1.5em}
+.excel-import li+li{margin-top:6px}
+.excel-import label{display:block;font-weight:600;margin-top:12px}
+.excel-import input[type=file]{max-width:100%;padding-left:0}
+.excel-import .import-update-note{background:#fdf5e8;color:#794a0f;padding:8px 10px;border-radius:5px}
+.excel-import-status{min-height:1.4em;margin:8px 0;color:#175846}
+.excel-import .dialog-actions{display:flex;justify-content:flex-end;gap:8px}

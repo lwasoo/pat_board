@@ -43,16 +43,25 @@ el('add').onclick=()=>{
     await json('/api/family?action=member',bodyOptions({...data,familyNumber:family.number,familyName:family.name}));await load();
   });
 };
-el('excel').onclick=()=>el('sheet').click();
-el('sheet').onchange=async e=>{
-  const file=e.target.files[0];e.target.value='';if(!file)return;
-  try{const r=await json('/api/patents/excel',{method:'POST',body:file});await load();el('msg').textContent='已导入 '+r.imported+' 项专利。';}catch(error){message(error);}
-};
+bindExcelImport(el('excel'),el('sheet'),load,summary=>{el('msg').textContent=summary;});
 el('exit').onclick=async()=>{if(confirm('退出本机看板？')){await json('/api/shutdown',{method:'POST'});el('msg').textContent='已退出';}};
 el('search').oninput=render;load().catch(message);
 
-el('archive').onclick=()=>el('batch').click();
+function openArchive(){
+  el('archiveFamily').textContent='归档到家族 '+family.number+' · '+family.name;
+  el('archiveStatus').textContent='';
+  if(!el('archiveDialog').open)el('archiveDialog').showModal();
+}
+el('archive').onclick=()=>{
+  el('assignments').replaceChildren();
+  el('store').disabled=true;
+  openArchive();
+};
+el('chooseArchiveFiles').onclick=()=>el('batch').click();
 el('dismiss').onclick=()=>el('archiveDialog').close();
+el('archiveDialog').oncancel=event=>{
+  if(el('dismiss').disabled)event.preventDefault();
+};
 el('batch').onchange=event=>{
   const chosen=[...event.target.files];event.target.value='';if(!chosen.length)return;
   const assignments=el('assignments');assignments.replaceChildren();
@@ -95,10 +104,11 @@ el('batch').onchange=event=>{
     row.append(label,member,category);assignments.append(row);
     return {file,member,category,row};
   });
-  el('archiveStatus').textContent='';el('archiveDialog').showModal();
+  openArchive();
+  el('store').disabled=false;
   el('store').onclick=async()=>{
     let count=0;
-    el('store').disabled=el('dismiss').disabled=true;
+    el('store').disabled=el('dismiss').disabled=el('chooseArchiveFiles').disabled=true;
     try{
       for(const j of jobs){
         const path=j.category.value;
@@ -110,9 +120,14 @@ el('batch').onchange=event=>{
         await json(url,{method:'POST',body:j.file});
         j.row.hidden=true;count++;
       }
-      el('archiveStatus').textContent='本次已归档 '+count+' 个文件。';
+      const remaining=jobs.filter(job=>!job.row.hidden).length;
+      const pending=remaining?' 还有 '+remaining+' 个文件未归档，请补选目录或所属专利。':'';
+      el('archiveStatus').textContent='本次已归档 '+count+' 个文件。'+pending;
       if(count && section!=='members')await renderFamilySection(family,section);
     }catch(error){el('archiveStatus').textContent='已归档 '+count+' 个。'+error.message;}
-    finally{el('store').disabled=el('dismiss').disabled=false;}
+    finally{
+      el('dismiss').disabled=el('chooseArchiveFiles').disabled=false;
+      el('store').disabled=jobs.every(job=>job.row.hidden);
+    }
   };
 };

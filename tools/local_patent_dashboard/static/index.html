@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>企业专利统计看板</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/excel-import.css">
 </head>
 <body>
   <header class="topbar">
@@ -115,6 +116,7 @@
 
   <dialog id="confirmDialog" class="confirm"><div><h2>删除这条专利？</h2><p>关联的缴费记录也会一并删除，此操作无法撤销。</p><div class="dialog-actions"><button class="secondary" id="cancelDelete">取消</button><button class="danger" id="confirmDelete">确认删除</button></div></div></dialog>
   <div id="toast"></div>
+  <script src="/excel-import.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

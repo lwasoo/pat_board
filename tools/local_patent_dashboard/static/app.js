@@ -316,31 +316,6 @@ function renderLedger() {
   bindPatentActions($("ledgerTable"), true);
   updateSelectionHint();
 }
-async function importExcel() {
-  const file = $("excelFile").files[0];
-  if (!file) return;
-  try {
-    toast("正在导入 Excel…");
-    const result = await api("/api/patents/excel", {
-      method: "POST",
-      headers: {
-        "Content-Type":
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      },
-      body: file,
-    });
-    $("excelFile").value = "";
-    await load();
-    switchView("ledger");
-    const feeText = result.feeImported
-      ? `，${result.feeImported} 条费用记录已进入缴费管理`
-      : "";
-    toast(`已导入 ${result.imported} 条专利记录${feeText}`);
-  } catch (err) {
-    $("excelFile").value = "";
-    toast(err.message);
-  }
-}
 async function exportExcel() {
   const rows = state.selected.size
     ? state.patents.filter((p) => state.selected.has(p.id))
@@ -804,8 +779,10 @@ $("addBtn").onclick = () => openPatent();
 $("refreshBtn").onclick = load;
 $("yearSelect").onchange = renderOverview;
 $("searchInput").oninput = renderLedger;
-$("excelImportBtn").onclick = () => $("excelFile").click();
-$("excelFile").onchange = importExcel;
+bindExcelImport($("excelImportBtn"), $("excelFile"), async () => {
+  await load();
+  switchView("ledger");
+}, toast);
 $("exportBtn").onclick = exportExcel;
 $("batchDeleteBtn").onclick = batchDeletePatents;
 $("patentForm").onsubmit = savePatent;
