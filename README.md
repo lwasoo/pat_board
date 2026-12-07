@@ -20,3 +20,5 @@
 6. 家族和专利各可保存五个标签。首页可按家族或成员标签搜索。家族成员表可按成员标签搜索。
 
 源码运行使用 Python 3.10+。安装 `tools/local_patent_dashboard/requirements.txt` 中的依赖后，在仓库根目录运行 `python tools/local_patent_dashboard/local_dashboard.py`。附图标号使用本机 PP-OCRv4 自动识别，Tesseract 补充识别。Windows 离线构建会把模型和运行库随程序打包。仅使用 Word 生成专利阅读内容。PDF 由浏览器直接预览。
+
+代码目录、各模块职责和测试命令见[开发说明](tools/local_patent_dashboard/README.md)。

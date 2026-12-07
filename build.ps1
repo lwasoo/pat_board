@@ -41,10 +41,22 @@ try {
         Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $outputExe } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 1
     }
-    $arguments = @("tools/local_patent_dashboard/build_windows.py")
-    if ($TesseractExe) { $arguments += @("--tesseract", $TesseractExe) }
-    & $Python @arguments
-    if ($LASTEXITCODE -ne 0) { throw "离线构建失败，请查看上方错误信息。" }
+    $projectDir = Join-Path $PSScriptRoot 'tools\local_patent_dashboard'
+    if (Test-Path -LiteralPath $Python -PathType Leaf) {
+        $Python = (Resolve-Path -LiteralPath $Python).Path
+    }
+    $arguments = @('-m', 'build_tools.windows')
+    if ($TesseractExe) {
+        $runtimePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TesseractExe)
+        $arguments += @('--tesseract', $runtimePath)
+    }
+    Push-Location -LiteralPath $projectDir
+    try {
+        & $Python @arguments
+        if ($LASTEXITCODE -ne 0) { throw "离线构建失败，请查看上方错误信息。" }
+    } finally {
+        Pop-Location
+    }
     Write-Host "编译完成。打开 outputs\单机版专利看板，直接双击 EXE。" -ForegroundColor Green
 } catch {
     Write-Host ("打包失败：" + $_.Exception.Message) -ForegroundColor Red

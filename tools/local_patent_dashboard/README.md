@@ -1,9 +1,32 @@
 # 本机专利家族档案
 
-在本目录执行 `python local_dashboard.py`，浏览器默认打开 `http://127.0.0.1:8765`。源码运行需要 Python 3.10+，附图自动识别使用 `requirements.txt` 中的本机模型。旧式二进制 Word 容器读取组件 olefile 0.47 及其许可证位于 `third_party/word_ole`。
+在本目录执行 `python local_dashboard.py`，浏览器默认打开 `http://127.0.0.1:8765`。源码运行需要 Python 3.10+，可从 `requirements.txt` 安装本机附图识别所需依赖。Windows 离线构建和用户操作见[仓库使用说明](../../README.md)。
 
-首页、归档步骤和 Windows 打包方式见[仓库使用说明](../../README.md)。程序和源文件都在本机处理。数据库与专利资料保存在 `data` 下，备份时复制完整目录。
+## 代码目录
 
-本版使用 `dashboard_families.py` 管理家族、主稿与前案选择；`dashboard_word.py` 读取 Word 主文档、编号及内嵌位图，并比较段落；`dashboard_word_reader.py` 组织阅读分节和本机附图标号；`dashboard_file_lab.py` 管理文件、目录和预览。旧 PDF 保留在原有记录下。`dashboard_drawing_model.py` 通过本机 PP-OCRv4 定位原图中的标号。
+| 路径 | 负责什么 |
+| --- | --- |
+| `local_dashboard.py` | 源码和 Windows EXE 共用的启动入口 |
+| `patent_dashboard/main.py` | 启动服务、打开浏览器和运行打包自检 |
+| `patent_dashboard/web/` | HTTP 请求、API 路由和静态资源响应 |
+| `patent_dashboard/documents/` | 家族目录、附件和旧 PDF 的存储与查找 |
+| `patent_dashboard/reading/` | Word 解析、主稿与前案比对、附图识别和标注 |
+| `patent_dashboard/excel/` | Excel 文件读写、预览和导入 |
+| `patent_dashboard/` | 配置、SQLite 操作和家族业务 |
+| `static/` | 台账、家族、文件管理、阅读页及共享的网页资源 |
+| `build_tools/` | Windows 打包、源码离线包和 OCR 准备工具 |
+| `tests/` | 服务、文档、Excel、识别和构建测试 |
 
-在本目录运行 `python -m unittest test_family_board test_backend` 验证离线工作流程，运行 `python local_dashboard.py --check-runtime` 检查 Word 解析和静态资源。运行 `python local_dashboard.py --check-drawing-model` 验证识别模型和坐标输出。
+源码模式的数据库与专利资料位于本目录的 `data/`。打包后位于 EXE 旁的 `data/`。备份时复制完整目录。旧式 Word 容器由 `third_party/word_ole/` 内的 olefile 0.47 读取。
+
+## 验证
+
+在本目录运行以下命令。
+
+```sh
+python -m unittest discover -q
+python local_dashboard.py --check-runtime
+python local_dashboard.py --check-drawing-model
+```
+
+附图模型自检需要本机识别依赖。Windows 打包从仓库根目录运行 `build.bat`。
