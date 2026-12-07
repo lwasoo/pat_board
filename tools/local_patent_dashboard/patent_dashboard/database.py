@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
+
 import patent_dashboard.config as settings
 from patent_dashboard.validation import clean_text, normalized_patent
 
@@ -166,8 +168,9 @@ def family_exists(conn, number):
 def initialize_database() -> None:
     from patent_dashboard.families import preserve_family_archive
 
-    with connect() as conn:
+    with closing(connect()) as conn, conn:
         conn.executescript(SCHEMA)
+        conn.execute("BEGIN IMMEDIATE")
         columns = {row[1] for row in conn.execute("PRAGMA table_info(patents)")}
         if "family_number" not in columns:
             conn.execute("ALTER TABLE patents ADD COLUMN family_number TEXT")
@@ -219,8 +222,8 @@ def initialize_database() -> None:
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_fees_source_key ON fees(source_key)")
         if "record_key" not in fee_columns:
             conn.execute("ALTER TABLE fees ADD COLUMN record_key TEXT")
-            conn.execute("UPDATE fees SET record_key=lower(hex(randomblob(16)))")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_fees_record_key ON fees(record_key)")
+        conn.execute("UPDATE fees SET record_key=lower(hex(randomblob(16))) WHERE record_key IS NULL")
         conn.execute("""CREATE TRIGGER IF NOT EXISTS assign_fee_record_key
             AFTER INSERT ON fees WHEN NEW.record_key IS NULL BEGIN
                 UPDATE fees SET record_key=lower(hex(randomblob(16))) WHERE id=NEW.id;

@@ -35,7 +35,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $model -PathType Leaf)) { throw 'OCR model was not restored' }
       - name: Run dashboard regressions with the offline Python runtime
         shell: powershell
-        run: .\.build-python\python.exe -m unittest discover -q -s tools/local_patent_dashboard
+        run: .\.build-python\python.exe -X utf8 -m unittest discover -q -s tools/local_patent_dashboard
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: patent-family-board-windows-x64

@@ -50,7 +50,7 @@ class ExcelRoundTripTests(unittest.TestCase):
             "relatedNumbers": "EP: EP123456A1",
             "caseNotes": "分案备注",
         }
-        with database.connect() as connection:
+        with closing(database.connect()) as connection, connection:
             patent_id = database.upsert_patent(connection, payload)
             row = dict(connection.execute(database.SELECT_SQL + " WHERE p.id=?", (patent_id,)).fetchone())
         self.assertEqual(row["inventors"], "张三、李四")

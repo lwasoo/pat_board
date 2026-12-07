@@ -4,6 +4,7 @@ import sqlite3
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+from contextlib import closing
 from datetime import datetime
 
 from patent_dashboard.config import MAX_XLSX_SIZE
@@ -19,7 +20,7 @@ XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sh
 
 def read_ledger(handler, route):
     if route.path == "/api/patents":
-        with connect() as conn:
+        with closing(connect()) as conn:
             rows = [dict(row) for row in conn.execute(SELECT_SQL + " ORDER BY p.application_date DESC, p.id DESC")]
         handler.json_response({"patents": rows})
         return True
@@ -28,7 +29,7 @@ def read_ledger(handler, route):
         return True
     if route.path == "/api/patents/export":
         requested = {int(v) for v in urllib.parse.parse_qs(route.query).get("ids", [""])[0].split(",") if v.isdigit()}
-        with connect() as conn:
+        with closing(connect()) as conn:
             patents = [dict(row) for row in conn.execute(SELECT_SQL + " ORDER BY p.application_date DESC, p.id DESC")]
             if requested:
                 patents = [row for row in patents if row["id"] in requested]
@@ -43,7 +44,7 @@ def read_ledger(handler, route):
         return True
     if route.path == "/api/fees":
         family = urllib.parse.parse_qs(route.query).get("family", [None])[0]
-        with connect() as conn:
+        with closing(connect()) as conn:
             rows = [dict(row) for row in conn.execute("""SELECT f.id, f.patent_id AS patentId,
             p.application_number AS applicationNumber, p.title AS patentTitle,
             f.fee_type AS feeType, f.fee_region AS feeRegion, f.due_date AS dueDate,
@@ -66,7 +67,7 @@ def create_ledger_record(handler, route):
             if not rows:
                 raise ValueError("没有可导入的记录。")
             saved = []
-            with connect() as conn:
+            with closing(connect()) as conn, conn:
                 for row in rows[:500]:
                     patent_id = upsert_patent(conn, row, clean_text(payload.get("source"), "import"))
                     saved.append({"id": patent_id, "applicationNumber": clean_text(row.get("applicationNumber"))})
@@ -82,7 +83,7 @@ def create_ledger_record(handler, route):
             return handler.json_response(result, status)
         if route.path == "/api/patents":
             payload = handler.read_json()
-            with connect() as conn:
+            with closing(connect()) as conn, conn:
                 patent_id = upsert_patent(conn, payload)
                 row = dict(conn.execute(SELECT_SQL + " WHERE p.id=?", (patent_id,)).fetchone())
             return handler.json_response({"patent": row}, 201)
@@ -93,7 +94,7 @@ def create_ledger_record(handler, route):
             status = clean_text(payload.get("status"), "待缴费")
             if patent_id <= 0 or (status == "待缴费" and not due_date):
                 raise ValueError("请选择专利；待缴费用还需要填写缴费期限。")
-            with connect() as conn:
+            with closing(connect()) as conn, conn:
                 if not conn.execute("SELECT 1 FROM patents WHERE id=?", (patent_id,)).fetchone():
                     raise ValueError("专利记录不存在。")
                 result = conn.execute("""INSERT INTO fees(patent_id,fee_type,fee_region,due_date,amount,raw_value,currency,status,paid_date,note,source)
@@ -118,7 +119,7 @@ def update_patent(handler, route):
     try:
         patent_id = int(urllib.parse.parse_qs(route.query).get("id", ["0"])[0])
         row = normalized_patent(handler.read_json())
-        with connect() as conn:
+        with closing(connect()) as conn, conn:
             result = conn.execute("""UPDATE patents SET application_number=?, title=?, country_region=?, patent_type=?, application_date=?,
             publication_date=?, publication_number=?, grant_date=?, expiration_date=?, legal_status=?, department=?, product_line=?,
             family_number=?, family_name=?, inventors=?, owner=?, agent_reference=?, claim_count=?, independent_claim_count=?,
@@ -151,7 +152,7 @@ def update_fee(handler, route):
         status = clean_text(payload.get("status"), "待缴费")
         if fee_id <= 0 or patent_id <= 0 or (status == "待缴费" and not due_date):
             raise ValueError("缴费记录不完整。")
-        with connect() as conn:
+        with closing(connect()) as conn, conn:
             result = conn.execute("""UPDATE fees SET patent_id=?,fee_type=?,fee_region=?,due_date=?,amount=?,raw_value=?,currency=?,status=?,paid_date=?,note=?,source='manual',updated_at=CURRENT_TIMESTAMP WHERE id=?""",
             (patent_id, clean_text(payload.get("feeType"), "年费"), clean_text(payload.get("feeRegion")), due_date,
              payload.get("amount") if payload.get("amount") is not None else None, clean_text(payload.get("rawValue")),
@@ -177,7 +178,7 @@ def delete_ledger_records(handler, route):
             raise ValueError("请选择要删除的记录，单次最多 5000 条。")
         placeholders = ",".join("?" for _ in record_ids)
         documents = []
-        with connect() as conn:
+        with closing(connect()) as conn, conn:
             if route.path == "/api/patents":
                 documents = [row[0] for row in conn.execute(
                     f"SELECT object_path FROM patent_documents WHERE patent_id IN ({placeholders})", record_ids)]

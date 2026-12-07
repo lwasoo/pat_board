@@ -41,7 +41,7 @@ def inspect_document(patent_id, library=False):
                 if analysis.is_file():
                     shutil.copy2(analysis, directory / analysis.name)
                 conn.execute(f"UPDATE {table} SET object_path=? WHERE patent_id=?",
-                             ((directory / "original.pdf").relative_to(settings.DATA_DIR).as_posix(), patent_id))
+                             ((directory / "original.pdf").relative_to(settings.DATA_DIR.resolve()).as_posix(), patent_id))
                 conn.commit()
             except Exception:
                 shutil.rmtree(directory)
