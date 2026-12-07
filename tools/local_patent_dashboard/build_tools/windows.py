@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import os
 import re
 import shutil
@@ -11,7 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-import uuid
+import time
 import zipfile
 from pathlib import Path
 
@@ -167,48 +165,88 @@ def make_archive(bundle, archive):
             raise ValueError('便携 ZIP 校验失败。')
 
 
-def publish_bundle(bundle, target, archive=None, archive_target=None):
-    """Replace only managed outputs, rolling back errors and leaving data untouched."""
-    target.mkdir(parents=True,exist_ok=True)
-    backup = target.parent/('.portable-backup-'+uuid.uuid4().hex)
-    backup.mkdir()
-    operations = [(bundle/name,target/name) for name in MANAGED if (bundle/name).exists()]
-    if archive is not None:
-        operations.append((archive,archive_target))
-    moved_old, installed = [], []
-    try:
-        for index,(source,destination) in enumerate(operations):
-            if destination.exists():
-                saved = backup/str(index)
-                destination.replace(saved)
-                moved_old.append((saved,destination))
-            source.replace(destination)
-            installed.append((source, destination))
-    except OSError as exc:
-        failed_path = destination
+def replace_output(source, destination):
+    """Retry short-lived Windows sharing and access errors."""
+    delays = iter((0.2, 0.5, 1, 2))
+    while True:
         try:
-            for source, destination in reversed(installed):
-                destination.replace(source)
-            for saved,destination in reversed(moved_old):
-                saved.replace(destination)
-        except OSError as recovery:
-            raise ValueError(f'无法恢复旧输出，备份保留在 {backup}；data 未修改。') from recovery
-        shutil.rmtree(backup)
-        pending = Path(tempfile.mkdtemp(prefix='待更新-', dir=target.parent))
-        for source, _ in operations:
-            source.replace(pending/source.name)
-        raise ValueError(
-            f'更新 {failed_path} 失败：{exc}。已有 data 未修改。\n'
-            f'已验证的新文件保存在 {pending}。退出看板并解除文件占用后，'
-            f'把其中的 EXE 和 ocr 等程序文件复制到 {target} 并覆盖同名文件，无需重新编译。'
-            + (f' ZIP 可单独复制到 {archive_target}。' if archive is not None else '')
-        ) from exc
+            return source.replace(destination)
+        except OSError as error:
+            delay = next(delays, None)
+            if getattr(error, 'winerror', None) not in {5, 32, 33} or delay is None:
+                raise
+            time.sleep(delay)
+
+
+def clean_build_directory(directory):
     try:
-        shutil.rmtree(backup)
-    except OSError:
-        # The validated new bundle is already published. Windows antivirus or a
-        # previous process may still hold the old EXE; keep its backup for later.
-        print(f'新便携包已生成；旧版本备份暂时被占用，可稍后清理：{backup}')
+        shutil.rmtree(directory)
+    except OSError as error:
+        print(f'临时目录暂时无法清理，可稍后删除：{directory}（{error}）', file=sys.stderr)
+
+
+def publish_bundle(bundle, target, archive=None, archive_target=None):
+    """Install a disposable copy. Keep the validated bundle readable for recovery."""
+    operations = [(bundle/name, target/name) for name in MANAGED]
+    if archive is not None:
+        operations.append((archive, archive_target))
+    transaction = None
+    moved_old, installed = [], []
+    failure_path = target
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        transaction = Path(tempfile.mkdtemp(prefix='.portable-publish-', dir=target.parent))
+        copies = transaction/'incoming'
+        previous = transaction/'previous'
+        copies.mkdir()
+        previous.mkdir()
+        # Finish all copies before replacing existing files. Missing optional
+        # components are removed through the same rollback-capable transaction.
+        for source, destination in operations:
+            failure_path = destination
+            if source.is_dir():
+                shutil.copytree(source, copies/destination.name)
+            elif source.is_file():
+                shutil.copy2(source, copies/destination.name)
+            elif source.name in {APP_EXE, 'ocr'} or source == archive:
+                raise FileNotFoundError(f'待发布文件缺失：{source}')
+        for _, destination in operations:
+            failure_path = destination
+            incoming = copies/destination.name
+            if destination.exists():
+                saved = previous/destination.name
+                replace_output(destination, saved)
+                moved_old.append((saved,destination))
+            if incoming.exists():
+                replace_output(incoming, destination)
+                installed.append((destination,incoming))
+    except OSError as error:
+        blocked = []
+        for destination, incoming in reversed(installed):
+            try:
+                replace_output(destination, incoming)
+            except OSError:
+                blocked.append(destination)
+        for saved, destination in reversed(moved_old):
+            if destination in blocked:
+                continue
+            try:
+                replace_output(saved, destination)
+            except OSError:
+                blocked.append(destination)
+        if transaction is not None and not blocked:
+            clean_build_directory(transaction)
+        rollback = (f'部分旧程序文件暂未恢复，备份保留在 {transaction/"previous"}。\n'
+                    if blocked else '')
+        zip_help = f' ZIP 可单独复制到 {archive_target}。' if archive is not None else ''
+        raise ValueError(
+            f'更新 {failure_path} 失败：{error}。已有 data 未修改。\n'
+            + rollback
+            + f'已验证的新程序保存在 {bundle}。退出看板并解除文件占用后，'
+              f'将该目录中的 EXE 和 ocr 等程序文件一起复制到 {target}，无需重新编译。'
+            + zip_help
+        ) from error
+    clean_build_directory(transaction)
 
 
 def build(explicit=None, output=None, *, portable_zip=False):
@@ -223,37 +261,42 @@ def build(explicit=None, output=None, *, portable_zip=False):
         raise ValueError('打包需要可运行的 Tesseract 5，请先升级或修复 OCR 引擎。')
     target = Path(output).resolve() if output else REPO/'outputs/单机版专利看板'
     target.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='.portable-build-',dir=target.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix='.portable-build-', dir=target.parent, ignore_cleanup_errors=True) as temporary:
         temporary = Path(temporary)
         bundle = temporary/'bundle'
         spec = BUILD_DIR / 'dashboard.spec'
-        subprocess.run([sys.executable,'-m','PyInstaller','--noconfirm','--clean',
-            '--distpath',str(bundle),'--workpath',str(temporary/'work'),str(spec)],cwd=REPO,check=True)
+        subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
+            '--distpath', str(bundle), '--workpath', str(temporary/'work'), str(spec)], cwd=REPO, check=True)
         if not (bundle/APP_EXE).is_file():
             raise ValueError('未生成看板 EXE。')
-        copy_runtime(executable,bundle/'ocr/tesseract')
-        models = ROOT/'ocr/tessdata'
-        if not (models/'eng.traineddata').is_file():
-            models = executable.parent/'tessdata'
-        copy_models(models,bundle/'ocr/tessdata')
-        if portable_zip:
-            write_launcher(bundle)
-        # Validate after moving to a different path, including spaces and CJK.
-        relocated = temporary/'移位验证 portable'
-        bundle.replace(relocated)
-        validate_runtime(relocated)
-        if portable_zip:
-            archive_name = 'patent-dashboard-windows-x64.zip'
-            archive = temporary / archive_name
-            archive_target = target.parent / archive_name
-            make_archive(relocated, archive)
-            publish_bundle(relocated, target, archive, archive_target)
-            print(f'便携 ZIP：{archive_target}')
-        else:
-            publish_bundle(relocated, target)
-    if not portable_zip:
-        for name in ('start.bat', '使用说明.txt', 'build-info.json'):
-            (target/name).unlink(missing_ok=True)
+        # Validate from a different path with CJK and spaces. This directory
+        # survives replace errors and is usable independently of the build cache.
+        ready = Path(tempfile.mkdtemp(prefix='待更新-', suffix=' portable', dir=target.parent))
+        try:
+            shutil.copy2(bundle/APP_EXE, ready/APP_EXE)
+            copy_runtime(executable, ready/'ocr/tesseract')
+            models = ROOT/'ocr/tessdata'
+            if not (models/'eng.traineddata').is_file():
+                models = executable.parent/'tessdata'
+            copy_models(models, ready/'ocr/tessdata')
+            if portable_zip:
+                write_launcher(ready)
+            validate_runtime(ready)
+        except BaseException:
+            clean_build_directory(ready)
+            raise
+    if portable_zip:
+        archive = ready/'patent-dashboard-windows-x64.zip'
+        try:
+            make_archive(ready, archive)
+        except (OSError, ValueError, zipfile.BadZipFile) as error:
+            raise ValueError(f'生成便携 ZIP 失败：{error}。已验证的 EXE 和 ocr 保存在 {ready}。') from error
+        archive_target = target.parent/archive.name
+        publish_bundle(ready, target, archive, archive_target)
+        print(f'便携 ZIP：{archive_target}')
+    else:
+        publish_bundle(ready, target)
+    clean_build_directory(ready)
     print(f'输出目录：{target}\n直接双击 EXE；保留 ocr 文件夹。')
 
 

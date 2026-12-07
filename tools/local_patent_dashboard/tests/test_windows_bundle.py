@@ -1,5 +1,6 @@
 """Portable bundle filesystem/validation regressions; native Windows is not emulated."""
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -84,29 +85,115 @@ class WindowsBundleTests(unittest.TestCase):
         self.assertIn(b'PATENT_TESSDATA_DIR=%~dp0ocr\\tessdata',launcher)
         self.assertIn(b'\r\n',launcher)
 
-    def test_locked_output_rolls_back_without_touching_data(self):
-        stage=self.fixture_bundle()
+    def test_locked_ocr_retains_validated_bundle_and_restores_existing_installation(self):
+        stage=self.fixture_bundle('待更新-sample portable')
         target=self.fixture_bundle('old')
         for name in bundle.MANAGED:
-            if name!='ocr':(target/name).write_text('OLD',encoding='utf-8')
-        (target/'data').mkdir();(target/'data/patents.db').write_bytes(b'USER DATA')
-        archive=self.root/'new.zip';bundle.make_archive(stage,archive)
+            if name!='ocr':
+                (target/name).write_text('OLD',encoding='utf-8')
+        (target/'ocr/tesseract/tesseract.exe').write_bytes(b'old engine')
+        (target/'data').mkdir()
+        (target/'data/patents.db').write_bytes(b'USER DATA')
+        archive=stage/'patent-dashboard-windows-x64.zip'
+        bundle.make_archive(stage,archive)
         real_replace=Path.replace
+
         def replace(path,destination):
-            if path==stage/'ocr' and destination==target/'ocr':raise PermissionError('simulated live OCR lock')
+            if path==stage/'ocr' or (path.parent.name=='incoming' and destination==target/'ocr'):
+                denied=PermissionError('simulated OCR access denied')
+                denied.winerror=5
+                raise denied
             return real_replace(path,destination)
-        with patch.object(Path,'replace',new=replace):
-            with self.assertRaisesRegex(ValueError,'已有 data 未修改'):
+
+        with patch.object(Path,'replace',new=replace), patch.object(bundle.time,'sleep') as sleep:
+            with self.assertRaisesRegex(ValueError,'已有 data 未修改') as failure:
                 bundle.publish_bundle(stage,target,archive,self.root/'published.zip')
+        self.assertIn(str(stage),str(failure.exception))
+        self.assertEqual(sleep.call_count,4)
         self.assertEqual((target/'data/patents.db').read_bytes(),b'USER DATA')
         for name in bundle.MANAGED:
-            if name!='ocr':self.assertEqual((target/name).read_text(encoding='utf-8'),'OLD')
-        self.assertTrue((target/'ocr/tesseract/tesseract.exe').exists())
-        pending, = self.root.glob('待更新-*')
-        self.assertEqual((pending/bundle.APP_EXE).read_text(encoding='utf-8'), 'new '+bundle.APP_EXE)
-        self.assertEqual((pending/'ocr/tesseract/tesseract.exe').read_bytes(), b'engine')
-        self.assertTrue((pending/'new.zip').is_file())
-        self.assertFalse((pending/'data').exists())
+            if name!='ocr':
+                self.assertEqual((target/name).read_text(encoding='utf-8'),'OLD')
+        self.assertEqual((target/'ocr/tesseract/tesseract.exe').read_bytes(),b'old engine')
+        self.assertEqual((stage/bundle.APP_EXE).read_text(encoding='utf-8'), 'new '+bundle.APP_EXE)
+        self.assertEqual((stage/'ocr/tesseract/tesseract.exe').read_bytes(), b'engine')
+        self.assertEqual((stage/'ocr/tessdata/eng.traineddata').read_bytes(), b'model')
+        with zipfile.ZipFile(archive) as package:
+            self.assertIsNone(package.testzip())
+        self.assertFalse((stage/'data').exists())
+        self.assertFalse(list(self.root.glob('.portable-publish-*')))
+
+    def test_transient_publish_lock_retries_the_replace(self):
+        stage=self.fixture_bundle()
+        target=self.fixture_bundle('old')
+        (target/'ocr/tesseract/tesseract.exe').write_bytes(b'old engine')
+        real_replace=Path.replace
+        attempts=0
+
+        def replace(path,destination):
+            nonlocal attempts
+            if path.parent.name=='incoming' and destination==target/'ocr':
+                attempts+=1
+                if attempts==1:
+                    denied=PermissionError('simulated sharing violation')
+                    denied.winerror=32
+                    raise denied
+            return real_replace(path,destination)
+
+        with patch.object(Path,'replace',new=replace), patch.object(bundle.time,'sleep') as sleep:
+            bundle.publish_bundle(stage,target)
+        sleep.assert_called_once_with(0.2)
+        self.assertEqual(attempts,2)
+        self.assertEqual((target/'ocr/tesseract/tesseract.exe').read_bytes(),b'engine')
+
+    @unittest.skipUnless(sys.platform=='win32', 'Windows file sharing semantics')
+    def test_native_windows_lock_preserves_the_ready_bundle(self):
+        import ctypes
+        from ctypes import wintypes
+
+        stage=self.fixture_bundle()
+        target=self.fixture_bundle('old')
+        installed=target/bundle.APP_EXE
+        installed.write_bytes(b'old app')
+        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+        create=kernel.CreateFileW
+        create.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,
+                         wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE]
+        create.restype=wintypes.HANDLE
+        kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+        # Open with read/write sharing but omit FILE_SHARE_DELETE.
+        handle=create(str(installed),0x80000000,3,None,3,0x80,None)
+        if handle==ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            with patch.object(bundle.time,'sleep'), self.assertRaisesRegex(ValueError,'已验证的新程序保存在'):
+                bundle.publish_bundle(stage,target)
+            self.assertEqual(installed.read_bytes(),b'old app')
+            self.assertTrue((stage/bundle.APP_EXE).is_file())
+            self.assertTrue((stage/'ocr/tesseract/tesseract.exe').is_file())
+        finally:
+            kernel.CloseHandle(handle)
+
+    def test_rollback_continues_if_one_old_file_cannot_be_restored(self):
+        stage=self.fixture_bundle()
+        target=self.fixture_bundle('old')
+        (target/bundle.APP_EXE).write_bytes(b'old app')
+        (target/'ocr/tesseract/tesseract.exe').write_bytes(b'old engine')
+        real_replace=Path.replace
+
+        def replace(path,destination):
+            if destination==target/'ocr':
+                raise PermissionError('simulated OCR output lock')
+            return real_replace(path,destination)
+
+        with patch.object(Path,'replace',new=replace):
+            with self.assertRaisesRegex(ValueError,'旧程序文件暂未恢复') as failure:
+                bundle.publish_bundle(stage,target)
+        self.assertIn(str(stage),str(failure.exception))
+        self.assertEqual((target/bundle.APP_EXE).read_bytes(),b'old app')
+        transaction,=self.root.glob('.portable-publish-*')
+        self.assertEqual((transaction/'previous/ocr/tesseract/tesseract.exe').read_bytes(),b'old engine')
+        self.assertEqual((stage/'ocr/tesseract/tesseract.exe').read_bytes(),b'engine')
 
     def test_relocated_validation_runs_tesseract_and_packaged_app(self):
         stage=self.fixture_bundle('移动后的 portable bundle')
