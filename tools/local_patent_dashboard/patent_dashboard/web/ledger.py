@@ -8,11 +8,11 @@ from contextlib import closing
 from datetime import datetime
 
 from patent_dashboard.config import MAX_XLSX_SIZE
-from patent_dashboard.database import SELECT_SQL, connect, upsert_patent
+from patent_dashboard.database import SELECT_SQL, connect, matching_patents, upsert_patent
 from patent_dashboard.documents.legacy_pdf import remove_managed_document
 from patent_dashboard.excel.importer import import_workbook
 from patent_dashboard.excel.workbook import build_xlsx
-from patent_dashboard.validation import clean_text, normalized_patent
+from patent_dashboard.validation import clean_text, normalized_patent, number_key
 
 
 XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -74,17 +74,20 @@ def create_ledger_record(handler, route):
             return handler.json_response({"imported": len(saved), "patents": saved})
         if route.path == "/api/patents/excel":
             length = int(handler.headers.get("Content-Length", "0") or 0)
-            if length <= 0 or length > MAX_XLSX_SIZE:
+            prefix = int(handler.headers.get("X-Fee-Choice-Bytes", "0") or 0)
+            if not 0 <= prefix <= 1024 * 1024 or not 0 < length - prefix <= MAX_XLSX_SIZE:
                 raise ValueError("Excel 文件为空或超过 10 MB。")
-            data = handler.rfile.read(length)
+            choices = json.loads(handler.rfile.read(prefix)) if prefix else None
+            data = handler.rfile.read(length - prefix)
             query = urllib.parse.parse_qs(route.query)
             result, status = import_workbook(data, preview=query.get('preview') == ['1'],
-                                             confirmed=handler.headers.get('X-Import-Preview'))
+                                             confirmed=handler.headers.get('X-Import-Preview'), choices=choices)
             return handler.json_response(result, status)
         if route.path == "/api/patents":
             payload = handler.read_json()
             with closing(connect()) as conn, conn:
-                patent_id = upsert_patent(conn, payload)
+                create = urllib.parse.parse_qs(route.query).get("create") == ["1"]
+                patent_id = upsert_patent(conn, payload, create_only=create)
                 row = dict(conn.execute(SELECT_SQL + " WHERE p.id=?", (patent_id,)).fetchone())
             return handler.json_response({"patent": row}, 201)
         if route.path == "/api/fees":
@@ -120,11 +123,16 @@ def update_patent(handler, route):
         patent_id = int(urllib.parse.parse_qs(route.query).get("id", ["0"])[0])
         row = normalized_patent(handler.read_json())
         with closing(connect()) as conn, conn:
-            result = conn.execute("""UPDATE patents SET application_number=?, title=?, country_region=?, patent_type=?, application_date=?,
+            conn.execute("BEGIN IMMEDIATE")
+            original = conn.execute("SELECT application_key FROM patents WHERE id=?", (patent_id,)).fetchone()
+            key = number_key(row["applicationNumber"])
+            if original and original[0] != key and matching_patents(conn, row["applicationNumber"]):
+                return handler.json_response({"error": "申请号已存在。"}, 409)
+            result = conn.execute("""UPDATE patents SET application_number=?, application_key=?, title=?, country_region=?, patent_type=?, application_date=?,
             publication_date=?, publication_number=?, grant_date=?, expiration_date=?, legal_status=?, department=?, product_line=?,
             family_number=?, family_name=?, inventors=?, owner=?, agent_reference=?, claim_count=?, independent_claim_count=?,
             page_count=?, cn_draft_status=?, foreign_draft_status=?, related_numbers=?, case_notes=?, updated_at=CURRENT_TIMESTAMP WHERE id=?""",
-            (row["applicationNumber"], row["title"], row["countryRegion"], row["patentType"], row["applicationDate"],
+            (row["applicationNumber"], key, row["title"], row["countryRegion"], row["patentType"], row["applicationDate"],
              row["publicationDate"] or None, row["publicationNumber"] or None, row["grantDate"] or None,
              row["expirationDate"] or None, row["legalStatus"],
              row["department"], row["productLine"], row["familyNumber"] or None,

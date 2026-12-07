@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler
 
 import patent_dashboard.config as settings
 from patent_dashboard.web import ledger
+from patent_dashboard.web.backup import guard_api
 from patent_dashboard.web.documents import DocumentRoutes
 from patent_dashboard.web.families import handle_family
 from patent_dashboard.web.files import handle_files
@@ -74,6 +75,7 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
             return True
         return method != "PUT" and self.handle_document_route(method)
 
+    @guard_api
     def do_GET(self):
         if self.dispatch_document_routes("GET"):
             return
@@ -87,6 +89,7 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
             return self.json_response({"error": "接口不存在。"}, 404)
         self.send_static(route.path)
 
+    @guard_api
     def do_POST(self):
         if self.dispatch_document_routes("POST"):
             return
@@ -97,14 +100,17 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
             return
         ledger.create_ledger_record(self, route)
 
+    @guard_api
     def do_PUT(self):
         if not self.dispatch_document_routes("PUT"):
             ledger.update_patent(self, self.route())
 
+    @guard_api
     def do_PATCH(self):
         if not self.dispatch_document_routes("PATCH"):
             ledger.update_fee(self, self.route())
 
+    @guard_api
     def do_DELETE(self):
         if not self.dispatch_document_routes("DELETE"):
             ledger.delete_ledger_records(self, self.route())

@@ -1,9 +1,10 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>专利家族</title><link rel="stylesheet" href="/shared/dossier.css"><link rel="stylesheet" href="/shared/excel-import.css"></head><body>
-<header><a class="brand" href="/">专利档案</a><nav><a id="fileManager" href="/files.html">文件管理</a><a href="/index.html?view=fees">年费与台账</a><button id="exit">退出</button></nav></header>
+<header><a class="brand" href="/">专利档案</a><nav><a id="fileManager" href="/files.html">文件管理</a><a id="currentFees" hidden>本家族年费</a><a href="/index.html?view=ledger">全库台账</a><button id="backup">备份与恢复</button><button id="exit">退出</button></nav></header>
 <main><a id="back" href="/" hidden>‹ 全部家族</a><div class="heading"><div><h1 id="title">专利家族</h1><p id="summary"></p><div id="familyTags"></div></div><div class="actions"><button id="archive" hidden>归档家族文件</button><button id="edit" hidden>编辑家族</button><button id="excel">导入 Excel</button><button class="primary" id="add">新建家族</button></div></div>
 <input id="sheet" type="file" accept=".xlsx" hidden>
 <nav id="familyTabs" class="family-tabs" aria-label="家族资料" hidden></nav>
 <p role="status" id="msg"></p>
+<details id="duplicateApplications" hidden></details>
 <section id="familyInventory" hidden></section>
 <section id="memberList"><input type="search" id="search" placeholder="搜索编号、名称、发明人或标签"><div class="tablebox"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div></section>
 <section id="familyContent" hidden></section></main>
@@ -13,5 +14,5 @@
 <details class="archive-guide" open><summary>如何批量归档</summary>
 <ol><li>在当前家族页选取本家族的文件。压缩包先解压，文件可一次多选。</li>
 <li>前案、定稿和审查资料需选所属专利。公开版、授权版 PDF 及年费表格或凭证归到当前家族。</li>
-<li>文件名含申请号或公开号时，会尝试匹配所属专利。</li></ol></details><div id="assignments"></div><p id="archiveStatus" role="status"></p><footer><input id="batch" type="file" multiple hidden><button id="chooseArchiveFiles">选择文件</button><button id="dismiss">关闭</button><button class="primary" id="store" disabled>保存归档</button></footer></dialog>
-<script src="/shared/dossier.js"></script><script src="/library/family-sections.js"></script><script src="/shared/excel-import.js"></script><script src="/library/page.js"></script></body></html>
+<li>文件名含申请号或公开号时，会尝试匹配所属专利。</li></ol></details><div class="controls" id="batchAssignments" hidden><button id="selectArchive">勾选全部未归档</button><select id="archiveCategory" aria-label="批量选择目录"></select><select id="archiveMember" aria-label="批量选择所属专利"></select><button id="applyArchive">应用到勾选文件</button></div><div id="assignments"></div><p id="archiveStatus" role="status"></p><footer><input id="batch" type="file" multiple hidden><button id="chooseArchiveFiles">选择文件</button><button id="dismiss">关闭</button><button class="primary" id="store" disabled>保存归档</button></footer></dialog>
+<script src="/shared/numbers.js"></script><script src="/shared/dossier.js"></script><script src="/library/family-sections.js"></script><script src="/shared/excel-import.js"></script><script src="/library/page.js"></script><script src="/library/archive.js"></script><script src="/library/backup.js"></script></body></html>

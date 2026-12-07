@@ -29,6 +29,7 @@ function bindExcelImport(trigger, input, refresh, report) {
   const close = dialog.querySelector('[type=button]');
   const submit = dialog.querySelector('[type=submit]');
   let preview, sequence = 0;
+  const feeChoices = new Map();
   input.hidden = false;
   dialog.querySelector('.excel-import-input').append(input);
   document.body.append(dialog);
@@ -57,10 +58,47 @@ function bindExcelImport(trigger, input, refresh, report) {
     showRows(`${label} ${result.skipped.length} 项`, result.skipped, row => [row.reason], true);
   }
 
+  function feeDescription(fee) {
+    const amount = fee.amount == null ? fee.rawValue : [fee.amount, fee.currency].join(' ');
+    return [fee.feeType, fee.feeRegion, fee.dueDate, amount, fee.status, fee.paidDate, fee.note].filter(Boolean).join(' · ');
+  }
+
+  function showFeeConflicts(result) {
+    if (!result.feeConflicts.length) return;
+    const group = node('details');
+    group.open = true;
+    group.append(node('summary', '核对疑似重复费用（'+result.feeConflicts.length+' 条）'));
+    const list = node('ul');
+    for (const row of result.feeConflicts) {
+      const item = node('li');
+      item.append(node('strong', [row.location, row.applicationNumber].filter(Boolean).join(' · ')));
+      item.append(node('div', 'Excel 这一笔　'+feeDescription(row.incoming)));
+      const choose = node('select');
+      choose.setAttribute('aria-label', (row.location || row.applicationNumber)+' 费用处理方式');
+      choose.add(new Option('跳过这一笔', ''));
+      choose.add(new Option('作为新费用加入', 'add'));
+      for (const previous of row.existing) {
+        item.append(node('div', '台账已有　'+feeDescription(previous.fee)+(previous.editable?'':'（保留现有记录）')));
+        if (previous.editable) choose.add(new Option('更新 '+feeDescription(previous.fee), String(previous.id)));
+      }
+      choose.onchange = () => {
+        if (choose.value) feeChoices.set(row.index, choose.value === 'add' ? 'add' : Number(choose.value));
+        else feeChoices.delete(row.index);
+      };
+      item.append(choose);list.append(item);
+    }
+    group.append(list);details.append(group);
+  }
+
   async function request(file, token) {
-    const response = await fetch('/api/patents/excel' + (token ? '' : '?preview=1'), {
-      method: 'POST', headers: token ? {'X-Import-Preview': token} : {}, body: file
-    });
+    const headers = token ? {'X-Import-Preview': token} : {};
+    let body = file;
+    if (token && feeChoices.size) {
+      const choices = new Blob([JSON.stringify(Object.fromEntries(feeChoices))]);
+      headers['X-Fee-Choice-Bytes'] = String(choices.size);
+      body = new Blob([choices, file]);
+    }
+    const response = await fetch('/api/patents/excel' + (token ? '' : '?preview=1'), {method:'POST', headers, body});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || '读取 Excel 失败。');
     return result;
@@ -70,6 +108,7 @@ function bindExcelImport(trigger, input, refresh, report) {
     const ticket = ++sequence;
     const file = input.files[0];
     preview = null;
+    feeChoices.clear();
     submit.disabled = true;
     status.textContent = '';
     details.replaceChildren();
@@ -83,8 +122,9 @@ function bindExcelImport(trigger, input, refresh, report) {
       const result = await request(file);
       if (ticket !== sequence) return;
       preview = result;
-      submit.disabled = !result.imported && !result.feeImported;
+      submit.disabled = !result.imported && !result.feeImported && !result.feePending;
       status.textContent = `将新增 ${result.added} 件、更新 ${result.updated} 件，${result.unchanged} 件相同。费用将新增 ${result.feeAdded} 条、更新 ${result.feeUpdated} 条，${result.feeUnchanged} 条相同。`;
+      showFeeConflicts(result);
       showSkipped(result);
       const familyChanged = row => row.changes.some(change => change.field === '专利族编号');
       const moves = result.items.filter(familyChanged);

@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const pageParams = new URLSearchParams(location.search);
 const feeFamily = pageParams.get("family");
+const requestedView = pageParams.get("view");
 const state = {
   patents: [],
   fees: [],
@@ -8,7 +9,7 @@ const state = {
   selectedFees: new Set(),
   expandedFeePatents: new Set(),
   patentFilters: { country: new Set(), type: new Set(), status: new Set() },
-  view: pageParams.get("view")==="fees"?"fees":"overview",
+  view: ["fees", "ledger"].includes(requestedView) ? requestedView : "overview",
   year: new Date().getFullYear(),
   deleteId: null,
 };
@@ -200,10 +201,12 @@ function renderFamilies() {
 }
 function filteredPatents() {
   const q = $("searchInput").value.trim().toLowerCase(),
+    compact = numberKey(q),
     f = state.patentFilters;
   return state.patents.filter(
     (p) =>
       (!q ||
+        [p.applicationNumber, p.publicationNumber].some((value) => numberKey(value).includes(compact)) ||
         [
           p.title,
           p.applicationNumber,
@@ -698,7 +701,7 @@ async function savePatent(e) {
   $("formError").textContent = "";
   try {
     const id = $("patentId").value;
-    await api(`/api/patents${id ? `?id=${id}` : ""}`, {
+    await api(`/api/patents${id ? `?id=${id}` : "?create=1"}`, {
       method: id ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patentPayload()),

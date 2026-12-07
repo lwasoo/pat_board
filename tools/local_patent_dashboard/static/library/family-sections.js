@@ -176,7 +176,7 @@ async function showFamilyFees(family,target){
     for(const {fee:f,status} of current){
       const row=body.insertRow();
       row.insertCell().append(familyLink(f.applicationNumber,'/reader.html?'+qs({id:f.patentId})));
-      const amount=f.amount==null?f.rawValue:[f.amount,f.currency].filter(Boolean).join(' ');
+      const amount=f.amount==null?f.rawValue:[String(f.amount),f.currency].filter(Boolean).join(' ');
       for(const value of [f.feeRegion||regions.get(f.patentId),f.feeType,f.dueDate,amount,status,f.paidDate,f.note]){
         row.insertCell().textContent=value||'—';
       }

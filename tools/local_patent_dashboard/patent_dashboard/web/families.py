@@ -6,7 +6,7 @@ import zipfile
 from contextlib import closing
 from xml.etree.ElementTree import ParseError
 
-from patent_dashboard.database import connect, family_catalog as catalog, family_exists, upsert_patent
+from patent_dashboard.database import connect, duplicate_applications, family_catalog as catalog, family_exists, upsert_patent
 from patent_dashboard.documents.catalog import family_file_root, resolve
 from patent_dashboard.documents.legacy_pdf import inspect_document
 from patent_dashboard.excel.workbook import preview_xlsx
@@ -30,15 +30,12 @@ def handle_family(handler, method):
         table='reading_items' if scope=='library' else 'patents'
         with closing(connect()) as conn, conn:
             if method=='GET' and not op:
-                data={'families':catalog(conn)}
+                data={'families':catalog(conn),'duplicateApplications':duplicate_applications(conn)}
             elif method=='POST' and op=='profile':
                 data=save_profile(conn,handler.read_json())
             elif method=='POST' and op=='member':
                 body=handler.read_json()
-                conn.execute('BEGIN IMMEDIATE')
-                if conn.execute('SELECT id FROM patents WHERE application_number=?',(body['applicationNumber'].strip(),)).fetchone():
-                    raise ValueError('该申请号已存在。')
-                data={'id':upsert_patent(conn,body)}
+                data={'id':upsert_patent(conn,body,create_only=True)}
             elif method=='POST' and op=='move':
                 family=handler.read_json()['family']
                 conn.execute('BEGIN IMMEDIATE')

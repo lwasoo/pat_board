@@ -6,6 +6,7 @@ from collections import Counter
 from contextlib import closing
 
 from patent_dashboard import config as settings
+from patent_dashboard.validation import number_key
 from patent_dashboard.database import connect, family_catalog, family_members
 from patent_dashboard.documents import legacy_pdf as docs, storage
 
@@ -79,6 +80,7 @@ def catalog(search, within=None):
     """Search both family and member folders, including files added outside the app."""
     items = []
     needle = search.casefold()
+    compact = number_key(search)
     with closing(connect()) as conn:
         membership = {(m['scope'],m['id']) for m in family_members(conn, within)} if within else None
         with storage.FILE_LOCK:
@@ -97,7 +99,8 @@ def catalog(search, within=None):
             label = folder or row['publication_number'] or row['application_number'] or row['title']
             record = {'id':row['id'], 'scope':scope, 'title':row['title'], 'number':label}
             fields = (label, row['application_number'], row['publication_number'], row['title'], row['file_name'], row['tags'])
-            if not search or any(needle in (value or '').casefold() for value in fields):
+            if (not search or any(needle in (value or '').casefold() for value in fields)
+                    or any(compact in number_key(value) for value in fields[:3])):
                 items.append({**record, 'path':'', 'name':row['title']})
             if search and folder and folder_counts[folder.casefold()] == 1:
                 root = storage.child(storage.documents_dir(), folder)

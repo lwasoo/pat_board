@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import patent_dashboard.config as settings
+from patent_dashboard.validation import number_key
 
 
 FILE_LOCK = RLock()
@@ -58,7 +59,7 @@ def folder_for(conn, record_id, library, hint=''):
         raise FileNotFoundError('专利已删除。')
     stored = row['folder_name']
     number = row['publication_number'] or hint or ('' if library else row['application_number'])
-    preferred = re.sub(r'[\s,]', '', number.upper()).replace('/', '-')
+    preferred = number_key(number).replace(',', '').replace('/', '-')
     if not re.fullmatch(r'[A-Z0-9][A-Z0-9.\-]{1,95}', preferred) or not re.search(r'\d', preferred):
         preferred = fallback
 

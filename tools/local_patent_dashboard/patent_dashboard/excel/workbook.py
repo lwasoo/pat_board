@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from patent_dashboard.config import MAX_XLSX_SIZE
 from patent_dashboard.validation import (
-    clean_text, optional_int, excel_date, split_lines, simple_identifier,
+    clean_text, optional_int, excel_date, split_lines, simple_identifier, number_key,
     infer_country, looks_like_application_number, normalize_patent_type,
     normalize_legal_status, parse_claims,
 )
@@ -426,13 +426,14 @@ def parse_family_patents(matrix: list[list], locations=()) -> list[dict]:
 
 def enrich_from_fee_matrix(rows: list[dict], matrix: list[list], locations=()) -> None:
     if not matrix: return
-    by_number = {clean_text(row.get("applicationNumber")): row for row in rows}
+    by_number = {number_key(row.get("applicationNumber")): row for row in reversed(rows)}
     headers = [clean_text(value).replace("\n", "") for value in matrix[0]]
     for index_in_sheet, values in enumerate(matrix[1:], 1):
         application_lines = split_lines(values[3] if len(values) > 3 else "")
         if not application_lines or not looks_like_application_number(application_lines[0]): continue
         number = application_lines[0]
-        row = by_number.get(number)
+        key = number_key(number)
+        row = by_number.get(key)
         if row is None:
             title = clean_text(values[2] if len(values) > 2 else "")
             if not title: continue
@@ -442,7 +443,7 @@ def enrich_from_fee_matrix(rows: list[dict], matrix: list[list], locations=()) -
                    "familyNumber": simple_identifier(values[1] if len(values) > 1 else "")}
             if locations:
                 row["location"] = locations[index_in_sheet]
-            rows.append(row); by_number[number] = row
+            rows.append(row); by_number[key] = row
         row["pageCount"] = row.get("pageCount") or optional_int(values[7] if len(values) > 7 else "")
         row["claimCount"] = row.get("claimCount") or optional_int(values[8] if len(values) > 8 else "")
         related = split_lines(row.get("relatedNumbers"))
@@ -598,7 +599,7 @@ def parse_summary_fees(matrix: list[list], locations=(), regions=None) -> list[d
         next_type = clean_text(value("最近待缴项目"))
         next_due = excel_date(value("最近缴费期限"))
         if next_type or next_due:
-            region = (regions or {}).get(number) or infer_country(number)
+            region = (regions or {}).get(number_key(number)) or infer_country(number)
             currency = clean_text(value("币种")) or fee_currency(region, "")
             raw_amount = clean_text(value("最近待缴金额"))
             rows.append({
@@ -632,7 +633,7 @@ def parse_import_xlsx(data: bytes, *, track_rows=False) -> tuple[list[dict], lis
             unique[number] = {**unique.get(number, {}), **nonempty}
         elif track_rows:
             skipped.append(row)
-    regions = {number: row.get("countryRegion") for number, row in unique.items()}
+    regions = {number_key(number): row.get("countryRegion") for number, row in unique.items()}
     if "缴费台账" in sheets:
         return [*unique.values(), *skipped], parse_standard_fees(sheets["缴费台账"], locations.get("缴费台账", ()))
     fee_rows = parse_summary_fees(sheets.get("费用汇总", []), locations.get("费用汇总", ()), regions)

@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import closing
 
 import patent_dashboard.config as settings
-from patent_dashboard.validation import clean_text, normalized_patent
+from patent_dashboard.validation import clean_text, normalized_patent, number_key
 
 
 SCHEMA = """
@@ -194,6 +194,11 @@ def initialize_database() -> None:
         for name, definition in migrations.items():
             if name not in columns:
                 conn.execute(f"ALTER TABLE patents ADD COLUMN {name} {definition}")
+        if "application_key" not in columns:
+            conn.execute("ALTER TABLE patents ADD COLUMN application_key TEXT NOT NULL DEFAULT ''")
+        for row in conn.execute("SELECT id,application_number FROM patents WHERE application_key=''").fetchall():
+            conn.execute("UPDATE patents SET application_key=? WHERE id=?", (number_key(row[1]), row[0]))
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_patents_application_key ON patents(application_key)")
         for table in ('patents', 'reading_items'):
             columns = {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}
             for field in ('folder_name', 'legacy_folder', 'tags'):
@@ -247,14 +252,39 @@ def initialize_database() -> None:
 
 
 
-def upsert_patent(conn: sqlite3.Connection, payload: dict, source="manual") -> int:
+def matching_patents(conn, number):
+    return conn.execute(SELECT_SQL + " WHERE p.application_key=? ORDER BY p.id", (number_key(number),)).fetchall()
+
+
+def duplicate_applications(conn):
+    rows = conn.execute("""SELECT id,application_number AS number,title,application_key AS key,
+        coalesce(nullif(family_number,''),application_number) AS family
+        FROM patents WHERE application_key IN (
+            SELECT application_key FROM patents GROUP BY application_key HAVING count(*) > 1
+        ) ORDER BY application_key,id""")
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["key"], []).append(dict(row))
+    return list(groups.values())
+
+
+def upsert_patent(conn: sqlite3.Connection, payload: dict, source="manual", *, create_only=False) -> int:
     row = normalized_patent(payload)
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    matches = matching_patents(conn, row["applicationNumber"])
+    if len(matches) > 1:
+        raise ValueError("本地有多件专利使用同一申请号，请先在首页核对。")
+    if matches:
+        if create_only:
+            raise ValueError("该申请号已存在，请打开已有专利。")
+        row["applicationNumber"] = matches[0]["applicationNumber"]
     conn.execute(
         """INSERT INTO patents
-        (application_number,title,country_region,patent_type,application_date,publication_date,publication_number,grant_date,expiration_date,
+        (application_number,application_key,title,country_region,patent_type,application_date,publication_date,publication_number,grant_date,expiration_date,
          legal_status,department,product_line,family_number,family_name,inventors,owner,agent_reference,claim_count,
          independent_claim_count,page_count,cn_draft_status,foreign_draft_status,related_numbers,case_notes,source)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(application_number) DO UPDATE SET
           title=excluded.title, country_region=excluded.country_region, patent_type=excluded.patent_type,
           application_date=excluded.application_date, publication_date=excluded.publication_date,
@@ -267,7 +297,7 @@ def upsert_patent(conn: sqlite3.Connection, payload: dict, source="manual") -> i
           cn_draft_status=excluded.cn_draft_status, foreign_draft_status=excluded.foreign_draft_status,
           related_numbers=excluded.related_numbers, case_notes=excluded.case_notes,
           source=excluded.source, updated_at=CURRENT_TIMESTAMP""",
-        (row["applicationNumber"], row["title"], row["countryRegion"], row["patentType"], row["applicationDate"],
+        (row["applicationNumber"], number_key(row["applicationNumber"]), row["title"], row["countryRegion"], row["patentType"], row["applicationDate"],
          row["publicationDate"] or None, row["publicationNumber"] or None,
          row["grantDate"] or None, row["expirationDate"] or None, row["legalStatus"],
          row["department"], row["productLine"], row["familyNumber"] or None,

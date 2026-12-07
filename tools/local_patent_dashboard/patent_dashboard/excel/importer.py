@@ -5,12 +5,12 @@ import re
 from collections import Counter, defaultdict, deque
 from contextlib import closing
 
-from patent_dashboard.database import FEE_FIELDS, SELECT_SQL, connect, fee_values, save_imported_fee, upsert_patent
+from patent_dashboard.database import FEE_FIELDS, connect, fee_values, matching_patents, save_imported_fee, upsert_patent
 from patent_dashboard.excel.workbook import FEE_COLUMNS, PATENT_COLUMNS, parse_import_xlsx
-from patent_dashboard.validation import clean_text, normalized_patent
+from patent_dashboard.validation import clean_text, normalized_patent, number_key
 
 
-def import_workbook(data, *, preview=False, confirmed=None):
+def import_workbook(data, *, preview=False, confirmed=None, choices=None):
     rows, fees = parse_import_xlsx(data, track_rows=True)
     if not rows and not fees:
         raise ValueError('未在专利或费用工作表中找到可导入的数据。')
@@ -25,14 +25,24 @@ def import_workbook(data, *, preview=False, confirmed=None):
         items = []
         skipped = []
         counts = dict(added=0, updated=0, unchanged=0)
+        seen_numbers = set()
         for row in rows:
             number = clean_text(row.get('applicationNumber'))
             label = dict(location=row.get('location', ''), applicationNumber=number, title=row.get('title', ''))
-            old = conn.execute(SELECT_SQL + ' WHERE p.application_number=?', (number,)).fetchone()
             try:
                 if row.get('issue') or not number:
                     raise ValueError(row.get('issue', '缺少申请号'))
-                merged = normalized_patent({**(dict(old) if old else {}), **row})
+                key = number_key(number)
+                if key in seen_numbers:
+                    raise ValueError('此申请号在表内重复，请核对两行内容。')
+                matches = matching_patents(conn, number)
+                if len(matches) > 1:
+                    raise ValueError('本地有多件专利使用同一申请号，请先在首页核对。')
+                old = matches[0] if matches else None
+                if old:
+                    number = old['applicationNumber']
+                merged = normalized_patent({**(dict(old) if old else {}), **row, 'applicationNumber':number})
+                seen_numbers.add(key)
             except ValueError as error:
                 skipped.append(dict(label, reason=str(error)))
                 continue
@@ -53,16 +63,13 @@ def import_workbook(data, *, preview=False, confirmed=None):
             else:
                 counts['added'] += 1
                 items.append(dict(label, title=merged['title'], changes=[], family=family))
-            incoming[number] = merged
+            incoming[key] = merged
 
-        fee_changes, fee_unchanged, fee_skipped = plan_fees(conn, fees, incoming)
-        skipped.extend(fee_skipped)
-        fee_updated = sum(change['feeId'] is not None for change in fee_changes)
-        result = dict(**counts, imported=len(incoming), feeImported=len(fee_changes), feeUnchanged=fee_unchanged,
-                      feeAdded=len(fee_changes) - fee_updated, feeUpdated=fee_updated,
-                      feeSkipped=len(fee_skipped), skipped=skipped)
+        planned = plan_fees(conn, fees, incoming)
+        result = import_result(counts, incoming, skipped, planned)
+        fee_changes, _, _, conflicts = planned
         if preview or confirmed is not None:
-            snapshot = json.dumps([result, items, incoming, fee_changes], ensure_ascii=False, sort_keys=True)
+            snapshot = json.dumps([result, items, incoming, fee_changes, conflicts], ensure_ascii=False, sort_keys=True)
             token = hashlib.sha256(data + snapshot.encode()).hexdigest()
             if preview:
                 fee_names = {key: name for name, key in FEE_COLUMNS}
@@ -75,11 +82,31 @@ def import_workbook(data, *, preview=False, confirmed=None):
                              if value != change['before'][column]]
                     fee_updates.append(dict(location=change['location'], applicationNumber=change['number'],
                                             title=change['values'][0], changes=edits))
-                return dict(result, items=items, feeUpdates=fee_updates, token=token), 200
+                for conflict in conflicts:
+                    for candidate in conflict['existing']:
+                        del candidate['snapshot']
+                return dict(result, items=items, feeUpdates=fee_updates, feeConflicts=conflicts, token=token), 200
             if confirmed != token:
                 return {'error': '本地记录有变化，请重新查看导入预览。'}, 409
 
-        for number, row in incoming.items():
+        if choices is not None or conflicts:
+            choices = {} if choices is None else choices
+            if not isinstance(choices, dict) or (choices and confirmed is None):
+                raise ValueError('请先查看导入预览。')
+            by_row = {str(conflict['index']):conflict for conflict in conflicts}
+            for index, choice in choices.items():
+                conflict = by_row.get(index)
+                if not conflict or (choice != 'add' and (
+                    type(choice) is not int or not any(
+                        item['id'] == choice and item['editable'] for item in conflict['existing']
+                    )
+                )):
+                    raise ValueError('费用处理选择已失效，请重新查看预览。')
+            planned = plan_fees(conn, fees, incoming, choices)
+            result = import_result(counts, incoming, skipped, planned)
+            fee_changes = planned[0]
+        for row in incoming.values():
+            number = row['applicationNumber']
             patent_id = upsert_patent(conn, row, 'excel')
             saved_patents.append(dict(id=patent_id, applicationNumber=number))
         for change in fee_changes:
@@ -89,15 +116,33 @@ def import_workbook(data, *, preview=False, confirmed=None):
         return dict(result, patents=saved_patents), 200
 
 
-def plan_fees(conn, fees, incoming):
-    changes, skipped = [], []
+def import_result(counts, incoming, skipped, planned):
+    changes, unchanged, fee_skipped, conflicts = planned
+    updated = sum(change['feeId'] is not None for change in changes)
+    return dict(**counts, imported=len(incoming), feeImported=len(changes), feeUnchanged=unchanged,
+                feeAdded=len(changes)-updated, feeUpdated=updated, feeSkipped=len(fee_skipped),
+                feePending=len(conflicts), skipped=skipped+fee_skipped)
+
+
+def fee_group(values):
+    return ' '.join(values[0].casefold().split()), values[2]
+
+
+def show_fee(values):
+    return {key:value for (_, key, _), value in zip(FEE_FIELDS, values)}
+
+
+def plan_fees(conn, fees, incoming, choices=None):
+    changes, skipped, conflicts = [], [], []
     unchanged = 0
     by_number = {}
     occurrences = Counter()
     record_keys = set()
     used_ids = set()
-    for fee in sorted(fees, key=lambda fee: not fee.get('recordKey')):
-        number = fee.get('applicationNumber', '')
+    for index, fee in sorted(enumerate(fees), key=lambda item: not item[1].get('recordKey')):
+        reported_number = fee.get('applicationNumber', '')
+        number = reported_number
+        key = number_key(number)
         values = fee_values(fee)
         record_key = fee.get('recordKey') or None
         reason = fee.get('issue')
@@ -108,21 +153,27 @@ def plan_fees(conn, fees, incoming):
         if not reason and record_key and record_key in record_keys:
             reason = '记录编号在表内重复'
         if not reason:
-            if number not in by_number:
-                patent = conn.execute('SELECT id FROM patents WHERE application_number=?', (number,)).fetchone()
-                patent_id = patent[0] if patent else None
+            if key not in by_number:
+                matches = matching_patents(conn, number)
+                patent = matches[0] if len(matches) == 1 else None
+                patent_id = patent['id'] if patent else None
+                stored_number = patent['applicationNumber'] if patent else incoming.get(key, {}).get('applicationNumber', number)
                 exact = defaultdict(deque)
                 legacy_manual = defaultdict(deque)
+                related = defaultdict(list)
                 if patent:
                     for row in conn.execute('SELECT * FROM fees WHERE patent_id=? ORDER BY id', (patent_id,)):
                         old_values = tuple(row[column] for column, _, _ in FEE_FIELDS)
                         exact[old_values].append(row)
+                        related[fee_group(old_values)].append((row, old_values))
                         if row['source'] == 'manual' and (row['source_key'] or '').startswith(
                                 ('ledger:', 'legacy:', 'summary:', 'summarydue:')):
                             legacy_manual[old_values[:6]].append(row)
-                by_number[number] = patent_id, exact, legacy_manual
-            patent_id, exact, legacy_manual = by_number[number]
-            if patent_id is None and number not in incoming:
+                by_number[key] = (len(matches), patent_id, stored_number, exact, legacy_manual, related)
+            count, patent_id, number, exact, legacy_manual, related = by_number[key]
+            if count > 1:
+                reason = '本地有多件专利使用同一申请号，请先在首页核对。'
+            elif patent_id is None and key not in incoming:
                 reason = '费用找不到对应专利'
         if not reason:
             source_key = None
@@ -141,6 +192,29 @@ def plan_fees(conn, fees, incoming):
                         if matches:
                             old = matches.popleft()
                             break
+            replace = False
+            if (old is None and not record_key and related[fee_group(values)]
+                    and (values[6] != '待缴费' or values[2])):
+                candidates = related[fee_group(values)]
+                choice = (choices or {}).get(str(index))
+                if choice is None:
+                    choices_for_row = [
+                        dict(id=row['id'], editable=row['source']=='excel' and row['id'] not in used_ids,
+                             fee=show_fee(previous), snapshot=dict(row)) for row, previous in candidates
+                    ]
+                    if choices is None:
+                        conflicts.append(dict(index=index, applicationNumber=number, location=fee.get('location',''),
+                                              incoming=show_fee(values), existing=choices_for_row))
+                    else:
+                        skipped.append(dict(location=fee.get('location',''), applicationNumber=number,
+                                            title=values[0], reason='疑似同一笔费用，已跳过'))
+                    continue
+                if choice != 'add':
+                    old = next((row for row, _ in candidates if row['id'] == choice
+                                and row['source']=='excel' and row['id'] not in used_ids), None)
+                    if old is None:
+                        raise ValueError('同一笔费用只能更新一次，请重新选择。')
+                    replace = True
             if old is not None:
                 old_values = tuple(old[column] for column, _, _ in FEE_FIELDS)
                 if record_key:
@@ -149,7 +223,7 @@ def plan_fees(conn, fees, incoming):
                     reason = '费用记录已关联其他专利，请核对申请号'
                 else:
                     used_ids.add(old['id'])
-                    if old_values == values or (not record_key and old['source'] == 'excel'):
+                    if old_values == values or (not record_key and not replace and old['source'] == 'excel'):
                         unchanged += 1
                         continue
                     if old['source'] == 'manual':
@@ -161,6 +235,6 @@ def plan_fees(conn, fees, incoming):
                                     recordKey=record_key, sourceKey=source_key, before=dict(old) if old else None,
                                     location=fee.get('location', '')))
                 continue
-        skipped.append(dict(location=fee.get('location', ''), applicationNumber=number,
+        skipped.append(dict(location=fee.get('location', ''), applicationNumber=reported_number,
                             title=fee.get('feeType', ''), reason=reason))
-    return changes, unchanged, skipped
+    return changes, unchanged, skipped, conflicts

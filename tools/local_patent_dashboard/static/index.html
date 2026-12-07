@@ -11,10 +11,10 @@
   <header class="topbar">
     <div class="brand"><span class="logo">IP</span><div><strong>企业专利</strong><small>本机数据库</small></div></div>
     <nav id="nav">
-      <a class="button-link" href="/">专利家族</a>
+      <a class="button-link" href="/">家族首页</a>
       <button class="active" data-view="overview">统计总览</button>
       <button data-view="families">专利族</button>
-      <button data-view="ledger">专利台账</button>
+      <button data-view="ledger">全库台账</button>
       <button data-view="statistics">统计分析</button>
       <button data-view="fees">缴费管理</button>
 
@@ -116,6 +116,6 @@
   <dialog id="confirmDialog" class="confirm"><div><h2>删除这条专利？</h2><p>关联的缴费记录也会一并删除，此操作无法撤销。</p><div class="dialog-actions"><button class="secondary" id="cancelDelete">取消</button><button class="danger" id="confirmDelete">确认删除</button></div></div></dialog>
   <div id="toast"></div>
   <script src="/shared/excel-import.js"></script>
-  <script src="/ledger/page.js"></script>
+  <script src="/shared/numbers.js"></script><script src="/ledger/page.js"></script>
 </body>
 </html>

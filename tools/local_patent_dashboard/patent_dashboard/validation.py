@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import datetime, timedelta
 
 
 def clean_text(value, default="") -> str:
     return str(value or default).strip()
 
+
+
+def number_key(value):
+    """Ignore display differences while preserving jurisdiction and number separators."""
+    return ''.join(unicodedata.normalize('NFKC', clean_text(value)).upper().split())
 
 
 def optional_int(value):
@@ -88,7 +94,7 @@ def simple_identifier(value) -> str:
 
 
 def infer_country(application_number: str) -> str:
-    upper = application_number.upper().replace(" ", "")
+    upper = number_key(application_number)
     if upper.startswith("CN"): return "中国"
     if upper.startswith("EP"): return "欧洲"
     if upper.startswith("IN"): return "印度"
@@ -99,7 +105,7 @@ def infer_country(application_number: str) -> str:
 
 
 def looks_like_application_number(value: str) -> bool:
-    compact = clean_text(value).upper().replace(" ", "")
+    compact = number_key(value)
     return bool(re.match(r"^(CN|US|EP|IN|PCT|WO)[A-Z0-9/.,-]*\d[A-Z0-9/.,-]*$", compact)
                 or re.match(r"^\d{2}/+[\d,]+$", compact))
 

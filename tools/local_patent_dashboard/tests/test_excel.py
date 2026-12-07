@@ -147,6 +147,53 @@ class ExcelRoundTripTests(unittest.TestCase):
                              ("已缴费", "2028-01-31", 25600))
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM fees").fetchone()[0], 4)
 
+    def test_application_number_matches_case_width_and_spacing(self):
+        book = excel.build_xlsx([dict(applicationNumber='ｃｎ 202510256707.7', title='更正名称')], [
+            dict(applicationNumber='cn 202510256707.7', feeType='年费', dueDate='2028-01-31', amount=0),
+        ])
+        result, code = import_workbook(book)
+        self.assertEqual(code, 200)
+        self.assertEqual((result["added"], result["updated"], result["feeAdded"]), (0, 1, 1))
+        with closing(database.connect()) as conn:
+            row = conn.execute("SELECT application_number,title FROM patents").fetchone()
+            self.assertEqual(tuple(row), ('CN202510256707.7', '更正名称'))
+            self.assertEqual(conn.execute("SELECT count(*) FROM patents").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT amount FROM fees").fetchone()[0], 0)
+
+    def test_existing_application_aliases_are_reported_without_merging(self):
+        with closing(database.connect()) as conn, conn:
+            conn.execute("""INSERT INTO patents(application_number,title,patent_type,application_date,legal_status)
+                         VALUES('cn 202510256707.7','旧记录','发明','','审中')""")
+        database.initialize_database()
+        with closing(database.connect()) as conn:
+            groups = database.duplicate_applications(conn)
+            self.assertEqual(len(groups), 1)
+            self.assertEqual({row['number'] for row in groups[0]}, {'CN202510256707.7', 'cn 202510256707.7'})
+        result, _ = import_workbook(excel.build_xlsx([dict(applicationNumber='CN202510256707.7', title='更正')], []))
+        self.assertIn('多件专利', result["skipped"][0]["reason"])
+        self.assertEqual(result["imported"], 0)
+
+    def test_unkeyed_fee_conflict_defaults_to_skip_and_can_update_or_add(self):
+        fee = dict(applicationNumber='CN202510256707.7', feeType='第3年年费', dueDate='2028-01-31', status='待缴费')
+        import_workbook(excel.build_xlsx([], [dict(fee,amount=1800)]))
+        book = excel.build_xlsx([], [dict(fee,amount=2000)])
+        preview, _ = import_workbook(book, preview=True)
+        conflict, = preview['feeConflicts']
+        old, = conflict['existing']
+        self.assertEqual(old['fee']['amount'], 1800)
+        self.assertEqual(conflict['incoming']['amount'], 2000)
+        result, _ = import_workbook(book,confirmed=preview['token'])
+        self.assertEqual((result['feeSkipped'],result['feeImported']), (1,0))
+        result, _ = import_workbook(book,confirmed=preview['token'],choices={str(conflict['index']):old['id']})
+        self.assertEqual((result['feeAdded'],result['feeUpdated']), (0,1))
+        book = excel.build_xlsx([], [dict(fee,amount=2500)])
+        preview, _ = import_workbook(book, preview=True)
+        conflict, = preview['feeConflicts']
+        result, _ = import_workbook(book,confirmed=preview['token'],choices={str(conflict['index']):'add'})
+        self.assertEqual((result['feeAdded'],result['feeUpdated']), (1,0))
+        with closing(database.connect()) as conn:
+            self.assertEqual([row[0] for row in conn.execute('SELECT amount FROM fees ORDER BY id')], [2000,2500])
+
     def test_workbook_limits_are_shared_by_import_and_preview(self):
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:

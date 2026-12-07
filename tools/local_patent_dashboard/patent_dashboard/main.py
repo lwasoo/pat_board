@@ -13,6 +13,7 @@ import zipfile
 from http.server import ThreadingHTTPServer
 
 from patent_dashboard import config as settings
+from patent_dashboard.backup import recover_interrupted_restore
 from patent_dashboard.config import APP_NAME, load_config
 from patent_dashboard.database import initialize_database
 from patent_dashboard.web.server import PatentHandler
@@ -103,6 +104,7 @@ def main() -> None:
         raise SystemExit(1)
     with server:
         server.instance_key = instance
+        recover_interrupted_restore()
         initialize_database()
         if config["open_browser"]:
             threading.Thread(target=lambda: (time.sleep(0.7), webbrowser.open(url)), daemon=True).start()
