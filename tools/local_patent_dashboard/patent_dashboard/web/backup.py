@@ -16,6 +16,8 @@ from patent_dashboard import backup
 _idle = threading.Condition()
 _active = 0
 _maintenance = False
+_data_version = uuid.uuid4().hex
+DATA_VERSION_HEADER = "X-Patent-Data-Version"
 
 
 @contextmanager
@@ -33,6 +35,21 @@ def maintenance():
             _idle.notify_all()
 
 
+def data_version():
+    return _data_version
+
+
+def current_page(handler):
+    version = handler.headers.get(DATA_VERSION_HEADER)
+    # Command-line API callers can omit the page version. Browser requests,
+    # including requests from pages opened before this feature, must send it.
+    browser = handler.headers.get('Sec-Fetch-Mode') is not None or handler.headers.get('Origin') is not None
+    if version == _data_version or (version is None and not browser):
+        return True
+    handler.json_response({'error':'档案已恢复或服务已重启，请刷新页面后重试。'}, 409)
+    return False
+
+
 def guard_api(method):
     @wraps(method)
     def request(handler):
@@ -46,7 +63,8 @@ def guard_api(method):
             _idle.wait_for(lambda: not _maintenance)
             _active += 1
         try:
-            return method(handler)
+            if handler.command == 'GET' or current_page(handler):
+                return method(handler)
         finally:
             with _idle:
                 _active -= 1
@@ -71,6 +89,8 @@ def prepare_restore(handler):
     if not 0 < length <= backup.MAX_BACKUP_SIZE:
         raise ValueError('请选择 8 GiB 以内的备份 ZIP。')
     with _preview_lock:
+        if not current_page(handler):
+            return None
         clear_preview()
         temporary = backup.workspace()
         try:
@@ -96,6 +116,7 @@ def prepare_restore(handler):
 
 
 def handle_backup(handler, download):
+    global _data_version
     try:
         if download:
             with backup.workspace() as directory:
@@ -110,11 +131,16 @@ def handle_backup(handler, download):
             raise ValueError('请在看板内恢复备份。')
         action = urllib.parse.parse_qs(handler.route().query).get('action',[''])[0]
         if action=='preview':
-            return handler.json_response(prepare_restore(handler))
+            preview = prepare_restore(handler)
+            if preview is not None:
+                return handler.json_response(preview)
+            return
         if action not in ('restore','cancel'):
             raise ValueError('请选择备份操作。')
         token = handler.read_json().get('token')
         with _preview_lock:
+            if not current_page(handler):
+                return
             if _preview is None or _preview[0]!=token:
                 raise ValueError('恢复预览已失效，请重新选择备份。')
             if action=='cancel':
@@ -125,8 +151,9 @@ def handle_backup(handler, download):
                 raise ValueError('恢复预览已过期，请重新选择备份。')
             with maintenance():
                 previous = backup.restore_backup(_preview[3])
+                _data_version = version = uuid.uuid4().hex
             clear_preview()
-        handler.json_response({'previous':previous.name})
+        handler.json_response({'previous':previous.name,'dataVersion':version})
     except (BrokenPipeError, ConnectionResetError):
         return
     except (ValueError, OSError, sqlite3.Error, zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:

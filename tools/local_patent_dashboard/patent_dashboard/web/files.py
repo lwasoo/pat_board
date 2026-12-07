@@ -8,6 +8,7 @@ from contextlib import ExitStack, closing
 from patent_dashboard.database import connect, family_exists
 from patent_dashboard.documents import legacy_pdf as docs, storage
 from patent_dashboard.families import preserve_family_archive
+from patent_dashboard.documents.relocation import relocate
 from patent_dashboard.documents.catalog import (
     FAMILY_SECTIONS, SECTIONS, add_entry, catalog, entries, family_file_root, listing, resolve,
 )
@@ -50,6 +51,10 @@ def handle_files(handler, method):
         relative = query.get('path', '')
         action = query.get('action', '')
         section = relative.partition('/')[0]
+        if method=='POST' and action=='relocate':
+            owner = ('family',family) if family is not None else ('library' if library else 'ledger',record_id)
+            handler.json_response(relocate(owner,relative,handler.read_json()))
+            return True
         if family is not None:
             family_home = not relative and method == 'GET' and not action
             if not family_home and (section not in FAMILY_SECTIONS or action not in ('preview','download','upload','mkdir','')):

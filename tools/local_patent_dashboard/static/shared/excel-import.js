@@ -98,7 +98,7 @@ function bindExcelImport(trigger, input, refresh, report) {
       headers['X-Fee-Choice-Bytes'] = String(choices.size);
       body = new Blob([choices, file]);
     }
-    const response = await fetch('/api/patents/excel' + (token ? '' : '?preview=1'), {method:'POST', headers, body});
+    const response = await appFetch('/api/patents/excel' + (token ? '' : '?preview=1'), {method:'POST', headers, body});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || '读取 Excel 失败。');
     return result;

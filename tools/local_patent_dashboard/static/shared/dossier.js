@@ -3,7 +3,7 @@ const params=new URLSearchParams(location.search);
 const escapeText=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const qs=object=>new URLSearchParams(object).toString();
 async function json(url,options={}) {
-  const response=await fetch(url,options);
+  const response=await appFetch(url,options);
   const result=await response.json();
   if(!response.ok){
     const error=new Error(result.error || '请求失败');

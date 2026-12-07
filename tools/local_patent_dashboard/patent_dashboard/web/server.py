@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler
 
 import patent_dashboard.config as settings
 from patent_dashboard.web import ledger
-from patent_dashboard.web.backup import guard_api
+from patent_dashboard.web.backup import data_version, guard_api
 from patent_dashboard.web.documents import DocumentRoutes
 from patent_dashboard.web.families import handle_family
 from patent_dashboard.web.files import handle_files
@@ -123,6 +123,8 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
         if not path.exists() or not path.is_file():
             path = settings.STATIC_DIR / "index.html"
         data = path.read_bytes()
+        if path.suffix == ".html":
+            data = data.replace(b'content="__PATENT_DATA_VERSION__"', b'content="' + data_version().encode('ascii') + b'"')
         content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         self.send_response(200)
         self.send_header("Content-Type", content_type + ("; charset=utf-8" if content_type.startswith("text/") else ""))

@@ -40,7 +40,7 @@ function toast(text) {
   setTimeout(() => e.classList.remove("show"), 2200);
 }
 async function api(url, options = {}) {
-  const r = await fetch(url, options),
+  const r = await appFetch(url, options),
     b = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(b.error || "操作失败");
   return b;
@@ -310,7 +310,7 @@ async function exportExcel() {
   if (!rows.length) return toast("当前没有可导出的记录");
   try {
     const ids = rows.map((p) => p.id).join(","),
-      response = await fetch(
+      response = await appFetch(
         `/api/patents/export?ids=${encodeURIComponent(ids)}`,
       );
     if (!response.ok) {

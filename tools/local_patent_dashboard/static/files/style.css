@@ -16,3 +16,10 @@
 .file-preview-text{max-height:60vh;overflow:auto}
 .file-preview-table{max-height:55vh;overflow:auto}
 .tree-group{display:block;color:var(--muted);margin:8px 0 2px;font-size:.88rem}
+
+#relocation{width:min(34rem,94vw);border:1px solid var(--border,#d8e1de);border-radius:8px;padding:20px}
+#relocation::backdrop{background:#142b2855}
+#relocation label{display:block;margin:10px 0}
+#relocation input,#relocation select{display:block;width:100%;margin-top:4px}
+#relocationSource,#relocationPath{overflow-wrap:anywhere}
+#relocationError{color:#925620}

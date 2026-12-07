@@ -203,10 +203,16 @@ function drawingView(view){
   const increase=command(tools,'+',()=>zoomDrawing(view,view.zoom*1.2));increase.setAttribute('aria-label','放大附图');
   const mark=command(tools,'在图中框选',()=>startDrawingBox(view));
   mark.hidden=true;
+  const stop=command(tools,'取消查找',()=>{
+    view.linkVersion++;
+    stop.hidden=true;
+    el('msg').textContent='已取消查找标号。';
+  });
+  stop.hidden=true;
   const help=node('span','滚轮浏览 · Ctrl + 滚轮缩放','drawing-help');
   tools.append(help);
   scroll.style.setProperty('--drawing-zoom',view.zoom);
-  const drawing={scroll,select,previous,next,reset,mark,cards:[],lastCitation:null,selected:null};
+  const drawing={scroll,select,previous,next,reset,mark,stop,cards:[],lastCitation:null,selected:null};
   view.drawing=drawing;
   drawing.observer=new IntersectionObserver(entries=>{
     for(const entry of entries){
@@ -473,6 +479,7 @@ async function locateDrawing(view,target){
   drawing.cancelMark?.();
   drawing.markTarget=null;
   drawing.mark.hidden=true;
+  drawing.stop.hidden=true;
   drawing.scroll.querySelectorAll('.jump-target,.selected-ref').forEach(item=>item.classList.remove('jump-target','selected-ref'));
   drawing.selected=null;
   el('msg').textContent='';
@@ -490,45 +497,51 @@ async function locateDrawing(view,target){
   const related=mentions.flatMap(p=>p.figures).filter(key=>figures[indices.get(key)]?.images.length);
   const visible=figures[view.figure]?.key;
   const preferred=direct.includes(visible)?[visible,...direct]:direct;
-  const keys=new Set(preferred.length?preferred:[...related,visible,...figures.map(f=>f.key)]);
-  el('msg').textContent='正在附图中查找标号 '+target.key+'…';
+  const keys=[...new Set([...preferred,...related,visible,...figures.map(f=>f.key)])]
+    .filter(key=>figures[indices.get(key)]?.images.length);
   const active=()=>view===wordView && drawing===view.drawing && request===view.linkVersion;
-  for(const key of keys){
-    const index=indices.get(key);
-    if(index===undefined || !figures[index].images.length)continue;
-    const results=await figureLabels(view,figures[index]);
-    if(!active())return;
-    const hit=results.flatMap(result=>result.labels).find(label=>label.key===target.key);
-    if(!hit)continue;
-    drawing.selected={key:target.key,figure:key,paragraph:target.paragraph};
-    drawing.lastCitation={key,paragraph:target.paragraph};
-    goToFigure(view,index);
-    await loadDrawingCard(view,index);
-    if(!active())return;
-    const label=[...drawing.cards[index].card.querySelectorAll('.drawing-label')].find(b=>b.dataset.key===target.key);
-    if(label){
-      const img=label.parentElement.querySelector('img');
-      await img.decode().catch(()=>{});
+  drawing.stop.hidden=false;
+  try{
+    for(const [offset,key] of keys.entries()){
       if(!active())return;
-      const viewport=drawing.scroll.getBoundingClientRect(), position=label.getBoundingClientRect();
-      if(position.top<viewport.top || position.bottom>viewport.bottom || position.right>viewport.right){
-        locate(label);
-      }else label.classList.add('jump-target');
+      const index=indices.get(key);
+      el('msg').textContent=`正在查找标号 ${target.key}（${offset+1}/${keys.length} 图）…`;
+      const results=await figureLabels(view,figures[index]).catch(()=>[]);
+      if(!active())return;
+      const hit=results.flatMap(result=>result.labels).find(label=>label.key===target.key);
+      if(!hit)continue;
+      drawing.selected={key:target.key,figure:key,paragraph:target.paragraph};
+      drawing.lastCitation={key,paragraph:target.paragraph};
+      goToFigure(view,index);
+      await loadDrawingCard(view,index);
+      if(!active())return;
+      const label=[...drawing.cards[index].card.querySelectorAll('.drawing-label')].find(b=>b.dataset.key===target.key);
+      if(label){
+        const img=label.parentElement.querySelector('img');
+        await img.decode().catch(()=>{});
+        if(!active())return;
+        const viewport=drawing.scroll.getBoundingClientRect(), position=label.getBoundingClientRect();
+        if(position.top<viewport.top || position.bottom>viewport.bottom || position.right>viewport.right){
+          locate(label);
+        }else label.classList.add('jump-target');
+      }
+      if(hit.manual)showBoxAction(view,index,target,true);
+      el('msg').textContent='';
+      return;
     }
-    if(hit.manual)showBoxAction(view,index,target,true);
-    el('msg').textContent='';
-    return;
-  }
-  const citation=preferred[0] || related[0];
-  if(citation && active()){
-    const index=indices.get(citation);
-    drawing.lastCitation={key:citation,paragraph:target.paragraph};
-    goToFigure(view,index);
-    showBoxAction(view,index,target);
-    el('msg').textContent='已定位到 '+figures[index].label+'。可在原图中框选标号 '+target.key+'。';
-  }else if(active()){
-    showBoxAction(view,view.figure,target);
-    el('msg').textContent='未识别到标号 '+target.key+'。可切到含此标号的图后框选。';
+    const citation=preferred[0] || related[0];
+    if(citation && active()){
+      const index=indices.get(citation);
+      drawing.lastCitation={key:citation,paragraph:target.paragraph};
+      goToFigure(view,index);
+      showBoxAction(view,index,target);
+      el('msg').textContent='已定位到 '+figures[index].label+'。可在原图中框选标号 '+target.key+'。';
+    }else if(active()){
+      showBoxAction(view,view.figure,target);
+      el('msg').textContent='未识别到标号 '+target.key+'。可切到含此标号的图后框选。';
+    }
+  }finally{
+    if(active())drawing.stop.hidden=true;
   }
 }
 window.wordNavigation={

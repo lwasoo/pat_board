@@ -9,7 +9,7 @@ const ownerParams = ({id,scope}) => scope==='family' ? {family:id} : id ? {id,sc
 const filesURL = (owner,params) => '/api/files?'+new URLSearchParams({...ownerParams(owner),...params});
 const explorerURL = (owner,path,file='') => '/files.html?'+new URLSearchParams({...ownerParams(owner),path,...(file?{file}:{})});
 async function request(params, options, owner={id,scope}) {
-  const response = await fetch(filesURL(owner,{path,...params}),options), data = await response.json();
+  const response = await appFetch(filesURL(owner,{path,...params}),options), data = await response.json();
   if (!response.ok) throw new Error(data.error);
   return data;
 }
@@ -18,6 +18,7 @@ function button(text, action) {
   b.onclick=async()=>{try{await action();}catch(e){byId('message').textContent=e.message;}};
   return b;
 }
+const standardFolders=new Set(['一年期定稿','前案','审查','其他资料','公开版','授权版','年费']);
 const roots = [];
 const memberFamilies = new Map();
 const familyRecord = (number) => roots.find(root=>root.id===number);
@@ -114,7 +115,7 @@ function navigate(item,dir,file='') {
   byId('fee').href=family?'/?'+new URLSearchParams({family:family.id,tab:'fees'}):'/';
   byId('mkdir').hidden=!id || isSharedRoot();
   byId('upload').hidden=!canUpload({id,scope,path});
-  byId('removeFolder').hidden=!id || !path || ['一年期定稿','前案','审查','其他资料','公开版','授权版','年费'].includes(path);
+  byId('removeFolder').hidden=!id || !path || standardFolders.has(path);
   byId('search').value='';
   byId('search').placeholder=id?'搜索本目录及子目录':'搜索专利、标签、文件夹或文件名';
   if(!id){byId('title').textContent='全部家族文件';byId('number').textContent='';byId('crumb').replaceChildren();}
@@ -172,7 +173,13 @@ async function load(file='') {
       entry.className='entry';row.append(entry);
       const meta=document.createElement('small');meta.textContent=item.original?'专利原文':item.folder?'文件夹':Math.ceil(item.size/1024)+' KB';row.append(meta);
       if(previewable(item))row.append(button('预览',()=>showPreview(item)));
-      if(!item.standard && !item.member)row.append(button('删除',()=>removeEntry(item)));
+      if(!item.standard && !item.member){
+        if(!item.original && !standardFolders.has(item.path)){
+          row.append(button('重命名',()=>editArchiveEntry(item,false)));
+          row.append(button('移动到',()=>editArchiveEntry(item,true)));
+        }
+        row.append(button('删除',()=>removeEntry(item)));
+      }
       list.append(row);
     }
     const selected=items.find(item=>item.path===file && previewable(item));
@@ -242,7 +249,7 @@ async function showPreview(item){
   }else{
     const sheet=/\.xlsx$/i.test(item.path);
     address.set('action',sheet?'sheet':'word');
-    const response=await fetch('/api/family?'+address);
+    const response=await appFetch('/api/family?'+address);
     const data=await response.json();
     if(version!==previewVersion)return;
     if(!response.ok)throw new Error(data.error);

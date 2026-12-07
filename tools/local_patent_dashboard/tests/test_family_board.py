@@ -116,6 +116,57 @@ class FamilyBoardTests(unittest.TestCase):
         changes=self.req(route,moving,preview=1)['items'][0]['changes']
         self.assertIn(dict(field='专利族编号',before='25',after='26'),changes)
 
+    def test_relocating_drafts_preserves_selection_and_label_boxes(self):
+        family = '/api/family'
+        files = '/api/files'
+        first, second = [
+            self.req(family,dict(applicationNumber=number,title='组件',familyNumber='25'),action='member')['id']
+            for number in ('CN-DRAFT-A','CN-DRAFT-B')
+        ]
+        self.req(files,numbered_word()[0],id=first,action='upload',path='一年期定稿',name='Main.docx')
+        self.req(files,numbered_word()[0],id=second,action='upload',path='前案',name='旧稿.docx')
+        main = '一年期定稿/Main.docx'
+        prior = '前案/旧稿.docx'
+        self.req(family,dict(main=main,prior=['ledger',second,prior]),id=first,action='select')
+        coordinate = dict(key='100',x=0.2,y=0.3,w=0.1,h=0.1)
+        with patch('patent_dashboard.web.families.image_labels', return_value={'labels':[], 'notice':''}):
+            result = self.req(family,id=second,path=prior,action='word-labels',image=0)
+            self.req(family,dict(coordinate,version=result['version']),id=second,path=prior,action='word-label-box',image=0)
+            new_prior = self.req(files,dict(owner=dict(scope='ledger',id=first),directory='前案',name='改名旧稿.docx'),
+                                 id=second,path=prior,action='relocate')['path']
+            marks = self.req(family,id=first,path=new_prior,action='word-labels',image=0)['labels']
+        self.assertEqual(marks,[dict(coordinate,manual=True)])
+        new_main = self.req(files,dict(owner=dict(scope='ledger',id=first),directory='一年期定稿',name='main.docx'),
+                            id=first,path=main,action='relocate')['path']
+        selected = self.req(family,id=first,action='drafts')
+        self.assertEqual(selected['main']['path'],new_main)
+        self.assertEqual((selected['prior']['id'],selected['prior']['path']),(first,new_prior))
+        with self.assertRaises(urllib.error.HTTPError) as protected:
+            self.req(files,dict(owner=dict(scope='ledger',id=second),directory='一年期定稿',name='main.docx'),
+                     id=first,path=new_main,action='relocate')
+        self.assertEqual(protected.exception.code,400)
+        protected.exception.close()
+        self.assertEqual(self.req(family,id=first,action='drafts')['main']['path'],new_main)
+
+    def test_relocating_folder_refuses_collision_and_self_move(self):
+        files='/api/files'
+        owner=self.req('/api/patents',dict(applicationNumber='CN-MOVE',title='组件'))['patent']['id']
+        folder='审查/通知'
+        self.req(files,b'',id=owner,action='mkdir',path='审查',name='通知')
+        self.req(files,b'%PDF-1.4 sample',id=owner,action='upload',path=folder,name='通知.pdf')
+        target=dict(scope='ledger',id=owner)
+        with self.assertRaises(urllib.error.HTTPError) as cycle:
+            self.req(files,dict(owner=target,directory=folder,name='嵌套'),id=owner,path=folder,action='relocate')
+        self.assertEqual(cycle.exception.code,400)
+        cycle.exception.close()
+        self.req(files,b'',id=owner,action='mkdir',path='其他资料',name='通知')
+        with self.assertRaises(urllib.error.HTTPError) as collision:
+            self.req(files,dict(owner=target,directory='其他资料',name='通知'),id=owner,path=folder,action='relocate')
+        self.assertEqual(collision.exception.code,409)
+        collision.exception.close()
+        self.req(files,dict(owner=target,directory='其他资料',name='已处理'),id=owner,path=folder,action='relocate')
+        self.assertEqual(self.req(files,id=owner,path='其他资料/已处理/通知.pdf',action='download'),b'%PDF-1.4 sample')
+
     def test_cross_member_comparison_and_pdf_preview(self):
         family='/api/family'
         self.req(family,dict(number='25',name='示例',filed='',inventors='',tags='磁芯'),action='profile')

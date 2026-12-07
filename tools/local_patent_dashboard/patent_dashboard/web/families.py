@@ -3,12 +3,14 @@ import hashlib
 import sqlite3
 import urllib.parse
 import zipfile
+from contextlib import ExitStack
 from contextlib import closing
 from xml.etree.ElementTree import ParseError
 
 from patent_dashboard.database import connect, duplicate_applications, family_catalog as catalog, family_exists, upsert_patent
 from patent_dashboard.documents.catalog import family_file_root, resolve
 from patent_dashboard.documents.legacy_pdf import inspect_document
+from patent_dashboard.documents.storage import FILE_LOCK
 from patent_dashboard.excel.workbook import preview_xlsx
 from patent_dashboard.families import family_attachments, family_inventory, save_profile
 from patent_dashboard.reading.annotations import save_label_box, saved_label_boxes
@@ -28,7 +30,11 @@ def handle_family(handler, method):
             raise ValueError('记录类型无效。')
         record_id=int(q.get('id',0))
         table='reading_items' if scope=='library' else 'patents'
-        with closing(connect()) as conn, conn:
+        with ExitStack() as stack:
+            if method=='POST' and op in ('select','word-label-box'):
+                stack.enter_context(FILE_LOCK)
+            conn=stack.enter_context(closing(connect()))
+            stack.enter_context(conn)
             if method=='GET' and not op:
                 data={'families':catalog(conn),'duplicateApplications':duplicate_applications(conn)}
             elif method=='POST' and op=='profile':

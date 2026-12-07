@@ -135,6 +135,34 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(response.exception.code,400)
         response.exception.close()
 
+    def test_restore_rejects_mutations_from_old_browser_pages(self):
+        with urllib.request.urlopen(self.base+'/',timeout=5) as response:
+            html = response.read().decode()
+        version = re.search(r'name="patent-data-version" content="([0-9a-f]+)"', html)[1]
+        with urllib.request.urlopen(self.base+'/api/backup',timeout=5) as response:
+            archive = response.read()
+        old = dict(applicationNumber='CN-STALE',title='旧页面的表单')
+        last = self.request('/api/patents','POST',old)['patent']
+        with urllib.request.urlopen(self.base+'/api/backup?action=preview',data=archive,timeout=5) as response:
+            preview = json.load(response)
+        restored = self.request('/api/backup?action=restore','POST',dict(token=preview['token']))
+        new = self.request('/api/patents','POST',dict(applicationNumber='CN-NEW',title='恢复后新记录'))['patent']
+        self.assertEqual(last['id'],new['id'])
+        url = self.base+'/api/patents?id='+str(last['id'])
+        for headers in ({'Sec-Fetch-Mode':'same-origin','X-Patent-Data-Version':version}, {'Sec-Fetch-Mode':'same-origin'}):
+            request = urllib.request.Request(url,data=json.dumps(old).encode(),method='PUT',headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as blocked:
+                urllib.request.urlopen(request,timeout=5)
+            self.assertEqual(blocked.exception.code,409)
+            blocked.exception.close()
+        self.assertEqual(self.request('/api/patents')['patents'][0]['applicationNumber'],'CN-NEW')
+        self.assertNotEqual(version,restored['dataVersion'])
+        updated = dict(applicationNumber='CN-NEW',title='刷新后编辑')
+        headers = {'Sec-Fetch-Mode':'same-origin','X-Patent-Data-Version':restored['dataVersion']}
+        request = urllib.request.Request(url,data=json.dumps(updated).encode(),method='PUT',headers=headers)
+        with urllib.request.urlopen(request,timeout=5) as response:
+            self.assertEqual(json.load(response)['patent']['title'],updated['title'])
+
     def test_backup_rejects_paths_outside_data_and_recovers_interrupted_swap(self):
         invalid = io.BytesIO()
         with zipfile.ZipFile(invalid,'w') as archive:

@@ -58,7 +58,8 @@ backupConfirm.onclick=async()=>{
   restoring=backupFile.disabled=backupClose.disabled=backupConfirm.disabled=true;
   backupStatus.textContent='正在恢复档案…';
   try{
-    const {previous}=await json('/api/backup?action=restore',bodyOptions({token:backupToken}));
+    const {previous,dataVersion}=await json('/api/backup?action=restore',bodyOptions({token:backupToken}));
+    dataVersionMeta.content=dataVersion;
     backupToken=null;backupFile.value='';
     backupStatus.textContent='恢复完成。原数据保存在程序旁的 '+previous+' 目录。';
     selected=null;
