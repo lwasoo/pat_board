@@ -19,21 +19,26 @@ async function load(){
   families=(await json('/api/family')).families;family=families.find(f=>f.number===selected);
   el('back').hidden=!family;el('archive').hidden=!family;el('edit').hidden=!family;el('add').textContent=family?'添加专利':'新建家族';
   el('title').textContent=family?family.name:'专利家族';
+  el('fileManager').href=family?'/files.html?'+qs({family:family.number}):'/files.html';
   el('summary').textContent=family?'家族 '+family.number+' · '+family.members.length+' 项专利':families.length+' 个家族';
   el('familyTags').innerHTML=badges(family?.tags);
   el('familyTabs').hidden=!family;
   const showMembers=!family || section==='members';
   el('memberList').hidden=!showMembers;
+  el('familyInventory').hidden=!family || !showMembers;
   el('familyContent').hidden=showMembers;
   el('add').hidden=!showMembers;
   if(family)renderFamilyTabs(family.number,section);
-  if(showMembers)render();
+  if(showMembers){
+    render();
+    if(family)await showFamilyInventory(family);
+  }
   else await renderFamilySection(family,section);
 }
 function profile(f){
-  editForm(f?'编辑家族':'新建家族',[['number','家族编号',f?.number,'text',true,!!f],['name','简要名称',f?.name,'text',true],['filed','申请日',f?.filed,'date'],['inventors','发明人',f?.inventors],...tagFields(f?.tags)],async data=>{
-    if(!f && families.some(row=>row.number===data.number.trim()))throw new Error('家族编号已存在。');
-    await json('/api/family?action=profile',bodyOptions({...data,tags:readTags(data)}));location.href='/?'+qs({family:data.number.trim()});
+  editForm(f?'编辑家族':'新建家族',[['number','家族编号',f?.number,'text',true],['name','简要名称',f?.name,'text',true],['filed','申请日',f?.filed,'date'],['inventors','发明人',f?.inventors],...tagFields(f?.tags)],async data=>{
+    const {number}=await json('/api/family?action=profile',bodyOptions({...data,previousNumber:f?.number,create:!f,tags:readTags(data)}));
+    location.href=familyURL(number,section);
   });
 }
 el('edit').onclick=()=>profile(family);
@@ -82,7 +87,12 @@ el('batch').onchange=event=>{
       else if(byLanguage.length===1)matches=byLanguage;
     }
     let role='';
-    if(isWord)role=dates.length>=3?'一年期定稿':dates.length?'前案':'';
+    if(isWord){
+      const prior=/前案|原案|初稿|旧稿|priority[ _.-]?draft/i.test(name);
+      const final=/一年期|定稿|正式稿|final[ _.-]?draft/i.test(name);
+      if(prior!==final)role=prior?'前案':'一年期定稿';
+      else if(!prior)role=dates.length>=3?'一年期定稿':dates.length?'前案':'';
+    }
     if(/\.pdf$/i.test(name)){
       const receipt=/缴费|年费|receipt/i.test(name);
       const office=/审查|restriction|election|office[._ -]?action|(?:^|[_. -])OA(?:[_. -]|$)/i.test(name)
@@ -90,8 +100,9 @@ el('batch').onchange=event=>{
       if(office && !receipt)role='审查';
       else if(receipt && !office)role='年费';
       else if(!office && !receipt){
-        if(/(?:CN|US|EP|WO|IN)\s*\d+\s*A\d?(?![a-z0-9])/i.test(name))role='公开版';
-        else if(/(?:CN|US|EP|IN)\s*\d+\s*[BU]\d?(?![a-z0-9])/i.test(name))role='授权版';
+        const published=/公开版|(?:CN|US|EP|WO|IN)\s*\d+\s*A\d?(?![a-z0-9])/i.test(name);
+        const granted=/授权版|授权文本|(?:CN|US|EP|IN)\s*\d+\s*[BU]\d?(?![a-z0-9])/i.test(name);
+        if(published!==granted)role=published?'公开版':'授权版';
       }
     }
     if(/\.xlsx?$/i.test(name) && /缴费|年费|annuit/i.test(name))role='年费';
@@ -160,7 +171,10 @@ el('batch').onchange=event=>{
       }
       const saved=jobs.filter(job=>job.done).length;
       el('archiveStatus').textContent='已归档 '+saved+' 份，未归档 '+(jobs.length-saved)+' 份。';
-      if(count && section!=='members')await renderFamilySection(family,section).catch(message);
+      if(count){
+        const refresh=section==='members'?showFamilyInventory(family):renderFamilySection(family,section);
+        await refresh.catch(message);
+      }
     }finally{
       el('dismiss').disabled=el('chooseArchiveFiles').disabled=false;
       for(const job of jobs){

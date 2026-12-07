@@ -10,3 +10,9 @@
 .drop-target{outline:2px dashed var(--blue);background:#eef4ff}
 
 .folder-name::before{content:"";width:13px;height:10px;flex:none;background:linear-gradient(#e4b457 0 28%,#f3cf88 28%);clip-path:polygon(0 0,38% 0,47% 20%,100% 20%,100% 100%,0 100%);border-radius:1px}
+#filePreview[hidden]{display:none}
+#filePreview{margin-top:18px;padding-top:12px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#filePreview iframe{display:block;width:100%;height:min(66vh,700px);margin-top:10px;border:1px solid var(--line)}
+.file-preview-text{max-height:60vh;overflow:auto}
+.file-preview-table{max-height:55vh;overflow:auto}
+.tree-group{display:block;color:var(--muted);margin:8px 0 2px;font-size:.88rem}

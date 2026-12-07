@@ -3,13 +3,15 @@ import hashlib
 import json
 import sqlite3
 import urllib.parse
+import uuid
 import zipfile
 from xml.etree.ElementTree import ParseError
 from dashboard_excel import xlsx_matrices
 from contextlib import closing
 
 from dashboard_database import connect, family_catalog as catalog, family_exists, family_members, upsert_patent
-from dashboard_file_lab import FAMILY_SECTIONS, family_file_root, inspect, resolve, entries
+from dashboard_documents import _LOCK
+from dashboard_file_lab import FAMILY_SECTIONS, SECTIONS, family_file_root, inspect, resolve, entries
 from dashboard_local_items import keyword_list
 from dashboard_word import changes, paragraphs
 from dashboard_word_reader import image_labels, word_reader
@@ -20,7 +22,7 @@ def family_attachments(conn, number, section):
         raise ValueError('家族资料类别无效。')
     if not family_exists(conn, number):
         raise FileNotFoundError('专利家族不存在。')
-    root = family_file_root(number)
+    root = family_file_root(number, conn)
     result = [dict(file, family=number) for file in entries(root, resolve(root, section), '', recursive=True)
               if not file['folder']]
     seen = {root}
@@ -36,6 +38,60 @@ def family_attachments(conn, number, section):
                       for file in entries(folder, resolve(folder, section), '', recursive=True)
                       if not file['folder'])
     return result
+
+
+def family_inventory(conn, number):
+    if not family_exists(conn, number):
+        raise FileNotFoundError('专利家族不存在。')
+    shared = family_file_root(number, conn)
+    files = [dict(file, family=number) for file in entries(shared, shared, '', recursive=True) if not file['folder']]
+    for member in family_members(conn, number):
+        try:
+            root, _, original = inspect(member['id'], member['scope']=='library')
+        except FileNotFoundError:
+            continue
+        owner = dict(id=member['id'], scope=member['scope'], member=member['number'] or member['title'])
+        files.extend(dict(file, **owner) for file in entries(root, root, '', recursive=True) if not file['folder'])
+        if original:
+            files.append(dict(owner, name=original['file_name'], path='', original=True))
+    for file in files:
+        folder, _, _ = file['path'].partition('/')
+        file['type'] = '原有 PDF' if file.get('original') else folder if folder in SECTIONS else '其他资料'
+    order = ('一年期定稿','前案','公开版','授权版','审查','年费','原有 PDF','其他资料')
+    return sorted(files, key=lambda item: (order.index(item['type']), item.get('member', ''), item['name'].casefold()))
+
+
+def save_profile(conn, body):
+    number, name = body['number'].strip(), body['name'].strip()
+    if not number or not name:
+        raise ValueError('请填写家族编号和简要名称。')
+    previous = body.get('previousNumber')
+    with _LOCK, conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if previous is not None and not family_exists(conn, previous):
+            raise FileNotFoundError('原家族不存在，请刷新页面。')
+        if body.get('create') or previous is not None and previous != number:
+            if family_exists(conn, number):
+                raise ValueError('这个家族编号已存在，请使用其他编号。')
+        if previous is not None and previous != number:
+            dest = family_file_root(number, conn)
+            if dest.exists() and any(dest.iterdir()):
+                raise ValueError('新编号下已有资料，请使用其他编号。')
+            storage_key = family_file_root(previous, conn).name
+            # Keep the files in place. Reserve a separate folder if the old number is reused.
+            conn.execute('DELETE FROM family_file_keys WHERE number IN (?,?)', (previous,number))
+            conn.executemany('INSERT INTO family_file_keys VALUES (?,?)',
+                             [(previous,uuid.uuid4().hex),(number,storage_key)])
+            conn.execute('UPDATE reading_items SET family_number=? '
+                         "WHERE coalesce(nullif(family_number,''),'未归档文献')=?", (number,previous))
+            conn.execute('DELETE FROM family_profiles WHERE number=?', (previous,))
+        conn.execute("UPDATE patents SET family_number=?,family_name=? "
+                     "WHERE coalesce(nullif(family_number,''),application_number)=?",
+                     (number,name,previous if previous is not None else number))
+        conn.execute('INSERT INTO family_profiles VALUES(?,?,?,?,?) ON CONFLICT(number) DO UPDATE SET '
+                     'name=excluded.name,filed=excluded.filed,inventors=excluded.inventors,tags=excluded.tags',
+                     (number,name,body['filed'],body['inventors'].strip(),keyword_list(body['tags'])))
+    return {'number':number}
 
 
 def word_files(member):
@@ -100,13 +156,7 @@ def handle_family(handler, method):
             if method=='GET' and not op:
                 data={'families':catalog(conn)}
             elif method=='POST' and op=='profile':
-                body=handler.read_json()
-                number=body['number'].strip()
-                if not number or not body['name'].strip():
-                    raise ValueError('请填写家族编号和简要名称。')
-                conn.execute('INSERT INTO family_profiles VALUES(?,?,?,?,?) ON CONFLICT(number) DO UPDATE SET name=excluded.name,filed=excluded.filed,inventors=excluded.inventors,tags=excluded.tags',
-                             (number,body['name'].strip(),body['filed'],body['inventors'].strip(),keyword_list(body['tags'])))
-                data={'number':number}
+                data=save_profile(conn,handler.read_json())
             elif method=='POST' and op=='member':
                 body=handler.read_json()
                 conn.execute('BEGIN IMMEDIATE')
@@ -121,11 +171,13 @@ def handle_family(handler, method):
                 data={'family':family}
             elif method=='GET' and op=='attachments':
                 data={'items':family_attachments(conn,q['family'],q['section'])}
+            elif method=='GET' and op=='inventory':
+                data={'items':family_inventory(conn,q['family'])}
             elif method=='GET' and op=='sheet':
                 if 'family' in q:
                     if not family_exists(conn,q['family']):
                         raise FileNotFoundError('专利家族不存在。')
-                    root=family_file_root(q['family'])
+                    root=family_file_root(q['family'],conn)
                 else:
                     root,_,_=inspect(record_id,scope=='library')
                 path=resolve(root,q['path'])

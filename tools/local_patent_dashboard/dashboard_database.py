@@ -67,6 +67,9 @@ CREATE TABLE IF NOT EXISTS reading_documents (
 CREATE TABLE IF NOT EXISTS family_profiles (
   number TEXT PRIMARY KEY, name TEXT NOT NULL, filed TEXT NOT NULL, inventors TEXT NOT NULL, tags TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS family_file_keys (
+  number TEXT PRIMARY KEY, storage_key TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS word_label_boxes (
   scope TEXT NOT NULL,
   record_id INTEGER NOT NULL,

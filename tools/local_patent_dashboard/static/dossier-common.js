@@ -30,13 +30,17 @@ function editForm(title,fields,save){
     input.name=key;input.value=value??'';input.required=required;
     wrap.append(input);el('fields').append(wrap);
   }
-  el('cancel').onclick=()=>el('editor').close();
+  const editor=el('editor'), cancel=el('cancel'), submit=form.querySelector('.primary');
+  cancel.onclick=()=>editor.close();
+  editor.oncancel=event=>{if(submit.disabled)event.preventDefault();};
   form.onsubmit=async event=>{
-    event.preventDefault();const submit=form.querySelector('.primary');submit.disabled=true;
-    try{await save(Object.fromEntries(new FormData(form)));el('editor').close();}
-    catch(error){el('error').textContent=error.message;}finally{submit.disabled=false;}
+    event.preventDefault();
+    if(submit.disabled)return;
+    submit.disabled=cancel.disabled=true;
+    try{await save(Object.fromEntries(new FormData(form)));editor.close();}
+    catch(error){el('error').textContent=error.message;}finally{submit.disabled=cancel.disabled=false;}
   };
-  el('editor').showModal();
+  editor.showModal();
 }
 function tagFields(tags){
   const words=(tags||'').split('，');

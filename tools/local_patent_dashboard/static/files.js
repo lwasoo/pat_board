@@ -6,7 +6,7 @@ let id = sharedFamily || (/^[1-9]\d*$/.test(query.get('id')) ? query.get('id') :
 let path = id ? query.get('path') || '' : '', generation = 0;
 const ownerParams = ({id,scope}) => scope==='family' ? {family:id} : id ? {id,scope} : {};
 const filesURL = (owner,params) => '/api/files?'+new URLSearchParams({...ownerParams(owner),...params});
-const explorerURL = (owner,path) => '/files.html?'+new URLSearchParams({...ownerParams(owner),path});
+const explorerURL = (owner,path,file='') => '/files.html?'+new URLSearchParams({...ownerParams(owner),path,...(file?{file}:{})});
 async function request(params, options, owner={id,scope}) {
   const response = await fetch(filesURL(owner,{path,...params}),options), data = await response.json();
   if (!response.ok) throw new Error(data.error);
@@ -20,6 +20,7 @@ function button(text, action) {
 const roots = [];
 const memberFamilies = new Map();
 const familyRecord = (number) => roots.find(root=>root.id===number);
+const currentFamily = () => scope==='family' ? familyRecord(id) : memberFamilies.get(key({id,scope},''));
 const isSharedRoot = () => scope==='family' && !path;
 const canUpload = (owner) => owner.id && (owner.scope!=='family' || owner.path);
 const children = new Map(), expanded = new Set();
@@ -47,6 +48,10 @@ function treeNode(item, dir, label) {
     const pending=children.get(nodeKey);
     if(pending) for(const sub of pending)group.append(treeNode(item,sub.path,sub.name));
     if(item.scope==='family' && !dir){
+      if(item.members.length){
+        const heading=document.createElement('li');heading.className='tree-group';heading.textContent='成员专利';
+        group.append(heading);
+      }
       for(const member of item.members)group.append(treeNode(member,'',member.number+' · '+member.title));
     }
   }
@@ -54,6 +59,8 @@ function treeNode(item, dir, label) {
 }
 async function drawTree() {
   const ticket=++treeVersion;
+  const family=currentFamily();
+  const visible=family?[family]:roots;
   // Fetch only visible, expanded directories, including ancestors of a deep link.
   async function fill(item,dir) {
     const k=key(item,dir);
@@ -67,10 +74,10 @@ async function drawTree() {
     if(item.scope==='family' && !dir)branches.push(...item.members.map(member=>fill(member,'')));
     await Promise.all(branches);
   }
-  await Promise.all(roots.map(item=>fill(item,'')));
-  if(ticket===treeVersion)byId('tree').replaceChildren(...roots.map(item=>treeNode(item,'',item.number+' · '+item.title)));
+  await Promise.all(visible.map(item=>fill(item,'')));
+  if(ticket===treeVersion)byId('tree').replaceChildren(...visible.map(item=>treeNode(item,'',item.number+' · '+item.title)));
 }
-function navigate(item,dir) {
+function navigate(item,dir,file='') {
   id=item?String(item.id):'';scope=item?.scope || 'ledger';path=dir;
   if(item) {
     expanded.add(key(item,''));
@@ -84,19 +91,21 @@ function navigate(item,dir) {
   }
   byId('items').replaceChildren();
   byId('crumb').replaceChildren();
-  const family = scope==='family' ? familyRecord(id) : memberFamilies.get(key({id,scope},''));
-  history.replaceState(null,'',id?explorerURL({id,scope},path):location.pathname);
-  byId('return').href=scope==='family'?'/?'+new URLSearchParams({family:id}):id?'/reader.html?id='+id+(scope==='library'?'&library=1':''):'/';
+  closePreview();
+  const family=currentFamily();
+  const familyTab=({'公开版':'published','授权版':'granted','年费':'fees'})[path.split('/')[0]]||'members';
+  history.replaceState(null,'',id?explorerURL({id,scope},path,file):location.pathname);
+  byId('return').href=scope==='family'?'/?'+new URLSearchParams({family:id,tab:familyTab}):id?'/reader.html?id='+id+(scope==='library'?'&library=1':''):'/';
   byId('return').textContent=scope==='family'?'返回家族':id?'返回专利阅读':'返回家族首页';
   byId('fee').hidden=!family;
   byId('fee').href=family?'/?'+new URLSearchParams({family:family.id,tab:'fees'}):'/';
-  byId('mkdir').hidden=!id || scope==='family';
+  byId('mkdir').hidden=!id || isSharedRoot();
   byId('upload').hidden=!canUpload({id,scope,path});
-  byId('removeFolder').hidden=!id || !path || scope==='family';
+  byId('removeFolder').hidden=!id || !path || ['一年期定稿','前案','审查','其他资料','公开版','授权版','年费'].includes(path);
   byId('search').value='';
   byId('search').placeholder=id?'搜索本目录及子目录':'搜索专利、标签、文件夹或文件名';
   if(!id){byId('title').textContent='全部家族文件';byId('number').textContent='';byId('crumb').replaceChildren();}
-  return Promise.all([drawTree(),id?load():loadCatalog()]);
+  return Promise.all([drawTree(),id?load(file):loadCatalog()]);
 }
 function go(next){return navigate({id,scope},next);}
 async function removeEntry(item) {
@@ -105,15 +114,18 @@ async function removeEntry(item) {
   const result=await request(item.original?{action:'original',path:'',version:item.version}:{path:item.path},{method:'DELETE'});
   children.clear();
   if(id!==owner.id || scope!==owner.scope)return drawTree();
+  closePreview();
+  history.replaceState(null,'',explorerURL({id,scope},path));
   if(path && !(result.path===path || result.path.startsWith(path+'/')))return go(result.path);
   return Promise.all([load(),drawTree()]);
 }
-async function load() {
+async function load(file='') {
   const version=++generation, q=byId('search').value.trim();
+  if(isSharedRoot() && q)return loadCatalog(currentFamily());
   try {
     const data=await request({q});
     if(version!==generation)return;
-    const family = scope==='family' ? familyRecord(id) : memberFamilies.get(key({id,scope},''));
+    const family=currentFamily();
     byId('title').textContent=scope==='family'?family.title:data.title;
     byId('number').textContent=family?'家族 '+family.number:'';
     const crumbs=byId('crumb');
@@ -142,16 +154,20 @@ async function load() {
       }
       entry.className='entry';row.append(entry);
       const meta=document.createElement('small');meta.textContent=item.original?'专利原文':item.folder?'文件夹':Math.ceil(item.size/1024)+' KB';row.append(meta);
-      if(!item.folder || scope!=='family')row.append(button('删除',()=>removeEntry(item)));
+      if(previewable(item))row.append(button('预览',()=>showPreview(item)));
+      if(!item.standard && !item.member)row.append(button('删除',()=>removeEntry(item)));
       list.append(row);
     }
+    const selected=items.find(item=>item.path===file && previewable(item));
+    if(selected)await showPreview(selected);
   } catch(e){if(version===generation)byId('message').textContent=e.message;}
 }
-async function loadCatalog() {
+async function loadCatalog(within) {
   const version = ++generation;
   try {
     const q=byId('search').value.trim();
-    const data=q?await request({action:'catalog',q}):{items:roots.map(root=>({...root,family:root.id,path:''}))};
+    const data=q?await request({action:'catalog',q,...(within?{within:within.id}:{})},undefined,{})
+      :{items:roots.map(root=>({...root,family:root.id,path:''}))};
     if(version!==generation)return;
     const list=byId('items');list.replaceChildren();
     byId('message').textContent=data.items.length?'':'没有找到匹配项';
@@ -170,14 +186,70 @@ async function loadCatalog() {
       const family=owner.scope==='family'?owner:memberFamilies.get(key(owner,''));
       const meta=document.createElement('small');meta.textContent=family?'家族 '+family.number:item.number;
       row.append(link,meta);
-      if(!item.folder && /\.(pdf|png|jpe?g|txt)$/i.test(item.path)){
-        const preview=document.createElement('a');preview.textContent='预览';preview.target='_blank';preview.rel='noopener';
-        preview.href=filesURL(owner,{action:'preview',path:item.path});
+      if(previewable(item)){
+        const preview=document.createElement('a');preview.textContent='预览';
+        preview.href=explorerURL(owner,directory,item.path);
+        preview.onclick=e=>{
+          if(e.ctrlKey || e.metaKey)return;
+          e.preventDefault();navigate(owner,directory,item.path).catch(report);
+        };
         row.append(preview);
       }
       list.append(row);
     }
   } catch(e){if(version===generation)byId('message').textContent=e.message;}
+}
+const previewable=item=>!item.folder && (item.original || /\.(pdf|png|jpe?g|txt|docx?|xlsx)$/i.test(item.path));
+let previewVersion=0;
+function closePreview(){
+  previewVersion++;
+  byId('filePreview').hidden=true;
+  byId('filePreview').replaceChildren();
+}
+async function showPreview(item){
+  const version=++previewVersion;
+  const owner={id,scope};
+  const target=byId('filePreview');
+  const title=document.createElement('h2');title.textContent=item.name;
+  const close=button('关闭预览',()=>{
+    closePreview();history.replaceState(null,'',explorerURL(owner,path));
+  });
+  target.hidden=false;target.replaceChildren(title,close);
+  history.replaceState(null,'',explorerURL(owner,path,item.path));
+  const address=new URLSearchParams({...ownerParams(owner),path:item.path});
+  if(item.original || /\.(pdf|png|jpe?g|txt)$/i.test(item.path)){
+    const iframe=document.createElement('iframe');iframe.title=item.name;
+    iframe.src=item.original?(scope==='library'?'/api/reader':'/api/patents')+'/document/file?id='+id
+      :filesURL(owner,{action:'preview',path:item.path});
+    target.append(iframe);
+  }else{
+    const sheet=/\.xlsx$/i.test(item.path);
+    address.set('action',sheet?'sheet':'word');
+    const response=await fetch('/api/family?'+address);
+    const data=await response.json();
+    if(version!==previewVersion)return;
+    if(!response.ok)throw new Error(data.error);
+    if(sheet){
+      for(const [name,rows] of Object.entries(data.sheets)){
+        const details=document.createElement('details');details.open=!target.querySelector('details');
+        const summary=document.createElement('summary');summary.textContent=name;
+        const scroll=document.createElement('div');scroll.className='file-preview-table';
+        const table=document.createElement('table');
+        for(const values of rows){
+          const row=table.insertRow();
+          for(const value of values)row.insertCell().textContent=value??'';
+        }
+        scroll.append(table);details.append(summary,scroll);target.append(details);
+      }
+    }else{
+      const text=document.createElement('div');text.className='file-preview-text';
+      for(const paragraph of data.paragraphs){
+        const line=document.createElement('p');line.textContent=paragraph;text.append(line);
+      }
+      target.append(text);
+    }
+  }
+  target.scrollIntoView({block:'nearest'});
 }
 function report(error){byId('message').textContent=error.message;}
 byId('allPatents').onclick=()=>navigate(null,'').catch(report);
@@ -221,7 +293,10 @@ byId('picker').onchange=e=>{
   const files=[...e.target.files];e.target.value='';
   uploadFiles(files,{id,scope,path}).catch(report);
 };
-byId('search').oninput=()=>id?load():loadCatalog();
+byId('search').oninput=()=>{
+  closePreview();
+  return id?load():loadCatalog();
+};
 async function initialize(){
   const {families}=await request({action:'catalog',path:''},undefined,{});
   for(const family of families){
@@ -230,6 +305,6 @@ async function initialize(){
     for(const member of family.members)memberFamilies.set(key(member,''),item);
   }
   const owner=scope==='family'?familyRecord(id):id?{id,scope}:null;
-  await navigate(owner,owner?path:'');
+  await navigate(owner,owner?path:'',query.get('file')||'');
 }
 initialize().catch(report);

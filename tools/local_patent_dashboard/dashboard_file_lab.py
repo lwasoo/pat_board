@@ -9,15 +9,17 @@ from contextlib import ExitStack, closing
 import dashboard_config as settings
 import dashboard_documents as docs
 import dashboard_storage as storage
-from dashboard_database import connect, family_catalog, family_exists
+from dashboard_database import connect, family_catalog, family_exists, family_members
 
 
 FAMILY_SECTIONS = ('公开版','授权版','年费')
-SECTIONS = ('前案','一年期定稿',*FAMILY_SECTIONS,'审查','其他资料')
+MEMBER_SECTIONS = ('一年期定稿','前案','审查','其他资料')
+SECTIONS = (*MEMBER_SECTIONS, *FAMILY_SECTIONS)
 
 
-def family_file_root(number):
-    key = hashlib.sha256(number.encode('utf-8')).hexdigest()
+def family_file_root(number, conn):
+    row = conn.execute('SELECT storage_key FROM family_file_keys WHERE number=?', (number,)).fetchone()
+    key = row[0] if row else hashlib.sha256(number.encode('utf-8')).hexdigest()
     return storage.child(storage.child(settings.DATA_DIR.resolve(), 'families'), key)
 
 
@@ -67,20 +69,27 @@ def listing(record_id, library, relative, search):
     if relative not in SECTIONS and relative and not directory.is_dir():
         raise FileNotFoundError('目录已回收。')
     items = entries(root, directory, search)
+    if not relative and not search:
+        physical = {entry['name']: entry for entry in items if entry['folder']}
+        items = [dict(physical.get(name, {'name':name, 'path':name, 'folder':True}), standard=True)
+                 for name in MEMBER_SECTIONS] + [entry for entry in items if not entry['folder'] or entry['name'] not in MEMBER_SECTIONS]
     if not relative and record and search.casefold() in record['file_name'].casefold():
         items.insert(0, {'name':record['file_name'], 'original':True, 'version':docs.managed_path(record['object_path']).parent.name, 'size':record['size'], 'path':''})
     return {'folder':root.name, 'title':title, 'items':items}
 
 
-def catalog(search):
+def catalog(search, within=None):
     """Search both family and member folders, including files added outside the app."""
     items = []
     needle = search.casefold()
     with closing(connect()) as conn:
+        membership = {(m['scope'],m['id']) for m in family_members(conn, within)} if within else None
         for table, docs_table, scope in [('reading_items','reading_documents','library'), ('patents','patent_documents','ledger')]:
             rows = conn.execute(f"""SELECT p.id,p.title,p.publication_number,p.folder_name,p.tags,d.file_name
                 FROM {table} p LEFT JOIN {docs_table} d ON p.id=d.patent_id ORDER BY p.id DESC""")
             for row in rows:
+                if membership is not None and (scope,row['id']) not in membership:
+                    continue
                 folder = row['folder_name']
                 label = folder or row['publication_number'] or row['title']
                 record = {'id':row['id'], 'scope':scope, 'title':row['title'], 'number':label}
@@ -94,10 +103,12 @@ def catalog(search):
         if search:
             for family in families:
                 number = family['number']
+                if within and number!=within:
+                    continue
                 record = {'family':number, 'number':number, 'title':family['name']}
                 if any(needle in family[key].casefold() for key in ('number', 'name', 'tags')):
                     items.append({**record, 'path':'', 'name':family['name']})
-                root = family_file_root(number)
+                root = family_file_root(number, conn)
                 for directory in FAMILY_SECTIONS:
                     for entry in entries(root, resolve(root, directory), search):
                         items.append({**record, **entry})
@@ -153,14 +164,10 @@ def handle_files(handler, method):
         section = relative.partition('/')[0]
         if family is not None:
             family_home = not relative and method == 'GET' and not action
-            if not family_home and (section not in FAMILY_SECTIONS or action not in ('preview','download','upload','')):
+            if not family_home and (section not in FAMILY_SECTIONS or action not in ('preview','download','upload','mkdir','')):
                 raise ValueError('请选择有效的家族资料类别。')
             if method=='DELETE' and relative==section:
                 raise ValueError('请选择要删除的家族文件。')
-            with closing(connect()) as conn:
-                if not family_exists(conn, family):
-                    raise FileNotFoundError('专利家族不存在。')
-            root = family_file_root(family)
         with ExitStack() as files:
             upload = None
             download = None
@@ -168,14 +175,19 @@ def handle_files(handler, method):
                 upload = files.enter_context(tempfile.TemporaryFile())
                 stage_upload(handler.rfile, int(handler.headers['Content-Length']), upload)
             with docs._LOCK:
+                if family is not None:
+                    with closing(connect()) as conn:
+                        if not family_exists(conn, family):
+                            raise FileNotFoundError('专利家族不存在。')
+                        root = family_file_root(family, conn)
                 if catalog_request:
-                    response = catalog(query.get('q', '').strip())
+                    response = catalog(query.get('q', '').strip(), query.get('within'))
                 elif method == 'GET' and not action:
                     search = query.get('q', '').strip()
                     if family is None:
                         response = listing(record_id, library, relative, search)
                     elif family_home:
-                        response = {'items':[{'folder':True, 'path':name, 'name':name} for name in FAMILY_SECTIONS]}
+                        response = {'items':[{'folder':True, 'path':name, 'name':name, 'standard':True} for name in FAMILY_SECTIONS]}
                     else:
                         response = {'items':entries(root,resolve(root,relative),search)}
                 else:
@@ -205,15 +217,13 @@ def handle_files(handler, method):
                         docs.delete_document(record_id, library)
                     elif method == 'DELETE' and relative:
                         if path.is_dir():
-                            if family is not None:
-                                raise ValueError('请选择要删除的家族文件。')
                             shutil.rmtree(path)
                         else:
                             path.unlink()
                         storage.prune(path.parent)
                     else:
                         raise ValueError('无效的文件操作。')
-                    while relative and not resolve(root, relative).is_dir():
+                    while relative and relative not in SECTIONS and not resolve(root, relative).is_dir():
                         relative = relative.rpartition('/')[0]
                     response = {'path':relative}
             if download is not None:

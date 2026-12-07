@@ -228,3 +228,35 @@ class FamilyBoardTests(unittest.TestCase):
         self.assertEqual([row['patentId'] for row in self.req('/api/fees',family='25')['fees']],[cn])
         self.assertEqual([a['name'] for a in self.req(family,family='25',section='公开版',action='attachments')['items']],
                          ['shared.pdf'])
+
+    def test_rename_family_preserves_shared_files_members_and_fees(self):
+        family, files = '/api/family','/api/files'
+        asset = b'%PDF-1.7'
+        member = self.req(family,dict(applicationNumber='CN100',title='原案',familyNumber='25'),action='member')['id']
+        self.req(family,dict(applicationNumber='CN200',title='另一家族',familyNumber='26'),action='member')
+        self.req(files,word('前案正文'),id=member,path='前案',action='upload',name='前案.docx')
+        self.req(files,asset,family='25',path='公开版',action='upload',name='公开版.pdf')
+        self.req(files,{},family='25',path='年费',action='mkdir',name='2027')
+        self.req(files,asset,family='25',path='年费/2027',action='upload',name='收据.pdf')
+        saved = self.req('/api/fees',dict(patentId=member,feeType='年费',status='已缴费'))['id']
+        profile = dict(previousNumber='25',name='更正家族',filed='',inventors='',tags='样例')
+        with self.assertRaises(urllib.error.HTTPError):
+            self.req(family,dict(profile,number='26'),action='profile')
+        self.req(family,dict(profile,number='25A'),action='profile')
+        with self.assertRaises(urllib.error.HTTPError):
+            self.req(files,family='25',path='年费/2027/收据.pdf',action='preview')
+        self.assertEqual(self.req(files,family='25A',path='年费/2027/收据.pdf',action='preview'),asset)
+        inventory=self.req(family,family='25A',action='inventory')['items']
+        self.assertEqual([(f['type'],f['name']) for f in inventory],
+                         [('前案','前案.docx'),('公开版','公开版.pdf'),('年费','收据.pdf')])
+        self.assertEqual(self.req('/api/fees',family='25A')['fees'][0]['id'],saved)
+        tree=self.req(files,family='25A',path='年费')['items']
+        self.assertEqual([entry['path'] for entry in tree],['年费/2027'])
+        self.assertEqual(self.req(files,action='catalog',q='收据',within='26')['items'],[])
+        self.assertEqual(self.req(files,action='catalog',q='收据',within='25A')['items'][0]['family'],'25A')
+
+        # Reusing a retired number cannot expose the renamed family's attachments.
+        self.req(family,dict(number='25',name='另一家族',filed='',inventors='',tags='',create=True),action='profile')
+        self.assertEqual(self.req(files,family='25',path='公开版')['items'],[])
+        self.req(files,asset,family='25',path='公开版',action='upload',name='新公开版.pdf')
+        self.assertEqual([f['name'] for f in self.req(files,family='25A',path='公开版')['items']],['公开版.pdf'])
