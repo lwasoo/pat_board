@@ -1,4 +1,6 @@
+import io
 import tempfile
+import zipfile
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -6,6 +8,7 @@ from pathlib import Path
 import patent_dashboard.config as config
 import patent_dashboard.database as database
 import patent_dashboard.excel.workbook as excel
+from patent_dashboard.excel.importer import import_workbook
 
 
 class ExcelRoundTripTests(unittest.TestCase):
@@ -83,16 +86,93 @@ class ExcelRoundTripTests(unittest.TestCase):
         self.assertEqual(fees[0]["feeRegion"], "中国")
         self.assertEqual(fees[0]["amount"], 135.0)
         self.assertEqual(fees[2]["paidDate"], "2026-01-24")
-        with closing(database.connect()) as connection:
-            patent_id = connection.execute(
-                "SELECT id FROM patents WHERE application_number='CN202510256707.7'"
-            ).fetchone()[0]
-            for fee in fees:
-                database.upsert_imported_fee(connection, patent_id, fee)
-                database.upsert_imported_fee(connection, patent_id, fee)
-            connection.commit()
-            count = connection.execute("SELECT COUNT(*) FROM fees WHERE source='excel'").fetchone()[0]
-        self.assertEqual(count, 3)
+        book = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(excel.build_xlsx([], [], template=True))) as original, zipfile.ZipFile(book, "w") as archive:
+            for name in original.namelist():
+                data = original.read(name)
+                if name == "xl/workbook.xml":
+                    data = data.decode().replace("缴费台账", "费用").encode()
+                elif name == "xl/worksheets/sheet2.xml":
+                    data = excel.worksheet_xml(headers, [row]).encode()
+                archive.writestr(name, data)
+        first, _ = import_workbook(book.getvalue())
+        again, _ = import_workbook(book.getvalue())
+        self.assertEqual(first["feeImported"], 3)
+        self.assertEqual(again["feeUnchanged"], 3)
+        self.assertEqual(again["feeImported"], 0)
+
+    def test_anonymous_fees_survive_reordering_and_same_row_in_another_workbook(self):
+        annual = dict(applicationNumber="CN202510256707.7", feeType="第3年年费",
+                      dueDate="2028-02-01", amount=25600, status="待缴费")
+        agent = dict(applicationNumber=annual["applicationNumber"], feeType="代理费", amount=0)
+        for fees, expected in [([annual], 1), ([agent], 1), ([agent, annual], 0), ([annual, agent], 0)]:
+            result, code = import_workbook(excel.build_xlsx([], fees))
+            self.assertEqual(code, 200)
+            self.assertEqual(result["feeImported"], expected)
+        with closing(database.connect()) as conn:
+            self.assertEqual([tuple(row) for row in conn.execute("SELECT fee_type,amount FROM fees ORDER BY id")],
+                             [("第3年年费", 25600), ("代理费", 0)])
+
+    def test_export_keeps_each_fee_and_stale_preview_cannot_reverse_manual_payment(self):
+        fees = [
+            dict(feeType="第3年年费", dueDate="2028-02-01", amount=25600, currency="USD", status="待缴费"),
+            dict(feeType="第1年年费", dueDate="2026-02-01", amount=45, status="已缴费", paidDate="2026-01-30"),
+            dict(feeType="代理费", feeRegion="日本", rawValue="原始备注", currency="JPY", note="第三方支付"),
+            dict(feeType="延期费", dueDate="2027-02-01", amount=90, status="无需缴费"),
+        ]
+        for fee in fees:
+            fee["applicationNumber"] = "CN202510256707.7"
+        book = excel.build_xlsx([], fees)
+        _, parsed = excel.parse_import_xlsx(book)
+        self.assertEqual(len(parsed), 4)
+        for expected, row in zip(fees, parsed):
+            for key, value in expected.items():
+                self.assertEqual(row[key], value)
+        import_workbook(book)
+        with closing(database.connect()) as conn:
+            record_key = conn.execute("SELECT record_key FROM fees WHERE fee_type='第3年年费'").fetchone()[0]
+        changed = excel.build_xlsx([], [{**fees[0], "recordKey": record_key, "amount": 26000}])
+        original, _ = import_workbook(changed, preview=True)
+        self.assertEqual(original["feeImported"], 1)
+        with closing(database.connect()) as conn, conn:
+            conn.execute("UPDATE fees SET status='已缴费', paid_date='2028-01-31', source='manual' WHERE record_key=?", (record_key,))
+        _, code = import_workbook(changed, confirmed=original["token"])
+        self.assertEqual(code, 409)
+        refreshed, _ = import_workbook(changed, preview=True)
+        self.assertEqual(refreshed["feeImported"], 0)
+        again, _ = import_workbook(book)
+        self.assertEqual(again["feeImported"], 0)
+        with closing(database.connect()) as conn:
+            self.assertEqual(tuple(conn.execute("SELECT status,paid_date,amount FROM fees WHERE record_key=?", (record_key,)).fetchone()),
+                             ("已缴费", "2028-01-31", 25600))
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM fees").fetchone()[0], 4)
+
+    def test_workbook_limits_are_shared_by_import_and_preview(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
+            with archive.open("oversized.xml", "w") as xml:
+                block = b"x" * (1024 * 1024)
+                for _ in range(65):
+                    xml.write(block)
+        with self.assertRaisesRegex(ValueError, "解压后过大"):
+            import_workbook(data.getvalue())
+        path = config.DATA_DIR / "oversized.xlsx"
+        path.write_bytes(data.getvalue())
+        with self.assertRaisesRegex(ValueError, "解压后过大"):
+            excel.preview_xlsx(path)
+
+    def test_sparse_sheet_does_not_allocate_columns_from_unbounded_cell_references(self):
+        book = excel.build_xlsx([], [], template=True)
+        output = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(book)) as source, zipfile.ZipFile(output, "w") as target:
+            for name in source.namelist():
+                xml = source.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    xml = xml.replace(b'r="A1"', b'r="XYZ1"', 1)
+                target.writestr(name, xml)
+        with self.assertRaisesRegex(ValueError, "512 列"):
+            import_workbook(output.getvalue())
+
 
 
 if __name__ == "__main__":

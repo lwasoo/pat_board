@@ -1,7 +1,9 @@
 """Application paths and local runtime configuration."""
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -55,3 +57,8 @@ DB_PATH = DATA_DIR / "patents.db"
 
 
 STATIC_DIR = resource_path("static")
+
+
+def instance_key():
+    database = os.path.normcase(str(DB_PATH.resolve()))
+    return hashlib.sha256(("patent-board/local/2\0" + database).encode()).hexdigest()

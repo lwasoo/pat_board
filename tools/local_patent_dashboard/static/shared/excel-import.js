@@ -11,7 +11,7 @@ function bindExcelImport(trigger, input, refresh, report) {
         <ol>
           <li><a href="/api/patents/template" download="专利导入模板.xlsx">下载 Excel 模板</a>。已有「专利家族」格式的台账也可直接用。</li>
           <li>用「申请号」匹配已有记录。新增专利还要填写「专利名称」，同一家族使用相同的「专利族编号」。日期用 YYYY-MM-DD。</li>
-          <li>有费用记录时填「费用汇总」，使用对应专利的申请号。</li>
+          <li>在「缴费台账」按每笔费用一行填写，使用对应专利的申请号。新增费用时记录编号留空。</li>
         </ol>
       </details>
       <label for="${input.id}">选择 .xlsx 文件（最多 10 MB）</label>
@@ -84,12 +84,13 @@ function bindExcelImport(trigger, input, refresh, report) {
       if (ticket !== sequence) return;
       preview = result;
       submit.disabled = !result.imported && !result.feeImported;
-      status.textContent = `将新增 ${result.added} 件、更新 ${result.updated} 件，${result.unchanged} 件相同。将写入 ${result.feeImported} 条费用记录。`;
+      status.textContent = `将新增 ${result.added} 件、更新 ${result.updated} 件，${result.unchanged} 件相同。费用将新增 ${result.feeAdded} 条、更新 ${result.feeUpdated} 条，${result.feeUnchanged} 条相同。`;
       showSkipped(result);
       const familyChanged = row => row.changes.some(change => change.field === '专利族编号');
       const moves = result.items.filter(familyChanged);
       const format = row => row.changes.map(c => `${c.field}：${c.before ?? '空'} → ${c.after ?? '空'}`);
       showRows(`变更所属家族（${moves.length} 件）`, moves, format, true);
+      showRows('更新费用明细', result.feeUpdates, format);
       showRows('其他更新明细', result.items.filter(row => row.changes.length && !familyChanged(row)), format);
       showRows('新增专利', result.items.filter(row => !row.changes.length), row => [`归入家族 ${row.family}`]);
     } catch (error) {

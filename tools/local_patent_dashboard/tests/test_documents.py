@@ -86,3 +86,42 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual((migrated/'analysis.json').read_text(encoding='utf-8'), analysis)
         self.request('/api/files', 'DELETE', action='original', version=original['version'])
         self.assertFalse(migrated.exists())
+
+    def test_duplicate_publications_have_independent_storage(self):
+        with closing(connect()) as conn, conn:
+            conn.execute("UPDATE patents SET publication_number='CN123456789A' WHERE id=?", (self.id,))
+            other = upsert_patent(conn, {'applicationNumber':'CN-OTHER','title':'另一专利','publicationNumber':'CN123456789A'})
+        self.request('/api/files', 'POST', b'first', path='审查', action='upload', name='本专利意见.pdf')
+        self.assertEqual(self.request('/api/files', id=other, path='审查')['items'], [])
+        self.assertNotEqual(self.request('/api/files')['folder'], self.request('/api/files', id=other)['folder'])
+
+    def test_legacy_shared_attachments_are_preserved_for_manual_attribution(self):
+        old = self.directory/'documents'/'CN123456789A'
+        (old/'审查').mkdir(parents=True)
+        (old/'审查'/'旧通知.pdf').write_bytes(b'old')
+        original = old/'_原文'/'1'/'original.pdf'
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b'%PDF-1.4 attributed')
+        with closing(connect()) as conn, conn:
+            other = upsert_patent(conn, {'applicationNumber':'CN-OTHER','title':'另一专利'})
+            conn.execute("UPDATE patents SET folder_name=?", (old.name,))
+            conn.execute("INSERT INTO patent_documents(patent_id,object_path,file_name,size) VALUES(?,?,?,?)",
+                         (self.id, original.relative_to(self.directory).as_posix(), '旧原文.pdf', original.stat().st_size))
+        self.assertEqual(self.request('/api/files', action='catalog', q='旧通知')['items'], [])
+        listing = self.request('/api/files')
+        self.assertEqual(listing['legacyFolder'], old.name)
+        self.assertNotEqual(listing['folder'], self.request('/api/files', id=other)['folder'])
+        self.assertEqual(self.request('/api/files', path='审查')['items'], [])
+        self.assertEqual(self.request('/api/patents/document/file'), b'%PDF-1.4 attributed')
+        self.assertTrue(original.exists())
+        self.assertTrue((old/'审查'/'旧通知.pdf').exists())
+
+    def test_shared_archive_is_listed_after_last_member_moves(self):
+        with closing(connect()) as conn, conn:
+            upsert_patent(conn, {'applicationNumber':'CN-NEXT','title':'另一家族','familyNumber':'新家族'})
+        self.request('/api/files', 'POST', b'%PDF-1.4 publication', family='CN-TEST',
+                     path='公开版', action='upload', name='公开.pdf')
+        self.request('/api/family', 'POST', json.dumps({'family':'新家族'}).encode(), action='move')
+        archived = next(family for family in self.request('/api/family')['families'] if family['number']=='CN-TEST')
+        self.assertEqual(archived['members'], [])
+        self.assertEqual(self.request('/api/files', family='CN-TEST', path='公开版')['items'][0]['name'], '公开.pdf')

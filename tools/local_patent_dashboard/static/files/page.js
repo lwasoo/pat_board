@@ -3,6 +3,7 @@ const query = new URLSearchParams(location.search);
 const sharedFamily = query.get('family');
 let scope = sharedFamily ? 'family' : query.get('scope') === 'library' ? 'library' : 'ledger';
 let id = sharedFamily || (/^[1-9]\d*$/.test(query.get('id')) ? query.get('id') : '');
+let searchTimer, currentRequest;
 let path = id ? query.get('path') || '' : '', generation = 0;
 const ownerParams = ({id,scope}) => scope==='family' ? {family:id} : id ? {id,scope} : {};
 const filesURL = (owner,params) => '/api/files?'+new URLSearchParams({...ownerParams(owner),...params});
@@ -77,7 +78,19 @@ async function drawTree() {
   await Promise.all(visible.map(item=>fill(item,'')));
   if(ticket===treeVersion)byId('tree').replaceChildren(...visible.map(item=>treeNode(item,'',item.number+' · '+item.title)));
 }
+function cancelSearch() {
+  clearTimeout(searchTimer);
+  currentRequest?.abort();
+  generation++;
+}
+function browseRequest(params, owner) {
+  currentRequest?.abort();
+  currentRequest = new AbortController();
+  return request(params, {signal:currentRequest.signal}, owner);
+}
 function navigate(item,dir,file='') {
+  cancelSearch();
+  byId('legacyFolder').hidden=true;
   id=item?String(item.id):'';scope=item?.scope || 'ledger';path=dir;
   if(item) {
     expanded.add(key(item,''));
@@ -123,11 +136,15 @@ async function load(file='') {
   const version=++generation, q=byId('search').value.trim();
   if(isSharedRoot() && q)return loadCatalog(currentFamily());
   try {
-    const data=await request({q});
+    const data=await browseRequest({q});
     if(version!==generation)return;
     const family=currentFamily();
     byId('title').textContent=scope==='family'?family.title:data.title;
     byId('number').textContent=family?'家族 '+family.number:'';
+    const legacy=byId('legacyFolder');
+    legacy.hidden=!data.legacyFolder;
+    legacy.textContent=data.legacyFolder?
+      '发现归属待确认的旧目录。原文件保留在 data/documents/'+data.legacyFolder+'，请核对归属后上传到各自目录。':'';
     const crumbs=byId('crumb');
     crumbs.replaceChildren(button(scope==='family'?family.title:data.title,()=>go('')));
     if(family && scope!=='family')crumbs.prepend(button(family.title,()=>navigate(family,'')),' / ');
@@ -166,7 +183,7 @@ async function loadCatalog(within) {
   const version = ++generation;
   try {
     const q=byId('search').value.trim();
-    const data=q?await request({action:'catalog',q,...(within?{within:within.id}:{})},undefined,{})
+    const data=q?await browseRequest({action:'catalog',q,...(within?{within:within.id}:{})},{})
       :{items:roots.map(root=>({...root,family:root.id,path:''}))};
     if(version!==generation)return;
     const list=byId('items');list.replaceChildren();
@@ -295,7 +312,8 @@ byId('picker').onchange=e=>{
 };
 byId('search').oninput=()=>{
   closePreview();
-  return id?load():loadCatalog();
+  cancelSearch();
+  searchTimer=setTimeout(()=>id?load():loadCatalog(),250);
 };
 async function initialize(){
   const {families}=await request({action:'catalog',path:''},undefined,{});

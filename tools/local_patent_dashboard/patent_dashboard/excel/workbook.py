@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import html
 import io
+import math
 import re
 import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
+from patent_dashboard.config import MAX_XLSX_SIZE
 from patent_dashboard.validation import (
     clean_text, optional_int, excel_date, split_lines, simple_identifier,
     infer_country, looks_like_application_number, normalize_patent_type,
@@ -32,7 +34,7 @@ FEE_COLUMNS = [
     ("关联申请号", "applicationNumber"), ("专利名称", "patentTitle"), ("国家/地区", "feeRegion"),
     ("费用类型", "feeType"), ("缴费期限", "dueDate"), ("金额", "amount"),
     ("原始值", "rawValue"), ("币种", "currency"), ("缴费状态", "status"),
-    ("实际缴费日", "paidDate"), ("备注", "note"),
+    ("实际缴费日", "paidDate"), ("备注", "note"), ("记录编号", "recordKey"),
 ]
 
 
@@ -120,8 +122,6 @@ def build_fee_summary_rows(patents: list[dict], fees: list[dict]) -> list[list]:
             (clean_text(item.get("patentTitle")) for item in items if clean_text(item.get("patentTitle"))), "")
         region_lines = {key: [] for key in FEE_REGION_SUMMARY_KEYS.values()}
         for item in items:
-            # A dated payment/reminder is represented by the dedicated "最近" columns below.
-            # Keeping it in both places would create a duplicate when the exported file is re-imported.
             if clean_text(item.get("dueDate")):
                 continue
             key = FEE_REGION_SUMMARY_KEYS.get(clean_text(item.get("feeRegion")))
@@ -155,12 +155,9 @@ def build_fee_summary_rows(patents: list[dict], fees: list[dict]) -> list[list]:
 def build_xlsx(patents: list[dict], fees: list[dict], template=False) -> bytes:
     patent_rows = [] if template else [[row.get(key, "") for _, key in PATENT_COLUMNS] for row in patents]
     fee_rows = [[
-        "示例（导入时自动忽略）", "一种示例装置",
-        "申请费=135 CNY\n实审费=2500 CNY",
-        "申请费=1820 USD\n年费=800 USD",
-        "申请费=1350 EUR", "申请费=1600 INR",
-        "美国第3年年费", "2027-03-31", 800, "USD", "待缴费", "", "此行为填写示例",
-    ]] if template else build_fee_summary_rows(patents, fees)
+        "示例（导入时自动忽略）", "一种示例装置", "美国", "第3年年费",
+        "2027-03-31", 800, "", "USD", "待缴费", "", "此行为填写示例", "",
+    ]] if template else [[fee.get(key, "") for _, key in FEE_COLUMNS] for fee in fees]
     notes = [
         ["填写说明"],
         ["专利台账工作表用于导入；申请号和专利名称为必填，其他字段可后续补充。"],
@@ -168,18 +165,21 @@ def build_xlsx(patents: list[dict], fees: list[dict], template=False) -> bytes:
         ["相同专利族请填写相同专利族编号。多位发明人可用顿号或逗号分隔。权项和页数请填写数字。"],
         ["重复导入相同申请号会更新既有记录，请核对需要保留的字段。"],
         ["也支持直接导入既有的“专利家族”格式；其中合并单元格信息会自动向下继承。"],
-        ["费用汇总按一个专利一行填写，关联申请号应与专利台账一致。有关联申请号找不到的费用会跳过。"],
-        ["中国、美国、欧洲、印度费用明细可写多项，每项一行，如：申请费=135 CNY。示例行会自动忽略。"],
-        ["最近待缴项目、最近缴费期限和缴费状态用于临期提醒；没有缴费期限的费用明细不会触发提醒。"],
+        ["缴费台账每条费用一行。关联申请号填写专利台账中的申请号。示例行会自动忽略。"],
+        ["新增费用时记录编号留空。修改由 Excel 导入的费用时，使用导出文件并保留记录编号。看板内手工编辑的费用请在看板内修改。"],
+        ["金额填数字，币种可填写 CNY、USD 等。待缴费用请填写缴费期限。"],
     ]
     sheets = [
         ("专利台账", worksheet_xml([h for h, _ in PATENT_COLUMNS], patent_rows,
          [20,34,12,14,14,14,22,14,14,14,18,28,26,24,18,14,18,14,18,18,16,16,32,42])),
-        ("费用汇总", worksheet_xml([h for h, _ in FEE_SUMMARY_COLUMNS], fee_rows,
-         [20,34,28,28,28,28,24,16,16,10,14,14,32])),
+        ("缴费台账", worksheet_xml([h for h, _ in FEE_COLUMNS], fee_rows,
+         [22,34,14,26,16,16,24,10,14,14,36,36])),
     ]
     if template:
         sheets.append(("填写说明", worksheet_xml(["说明"], notes[1:], [85])))
+    else:
+        sheets.append(("费用汇总", worksheet_xml([h for h, _ in FEE_SUMMARY_COLUMNS],
+                      build_fee_summary_rows(patents, fees), [20,34,28,28,28,28,24,16,16,10,14,14,32])))
     content_types = ['<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>','<Default Extension="xml" ContentType="application/xml"/>','<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>','<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>']
     content_types += [f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' for i in range(1,len(sheets)+1)]
     workbook_sheets = "".join(f'<sheet name="{html.escape(name)}" sheetId="{i}" r:id="rId{i}"/>' for i,(name,_) in enumerate(sheets,1))
@@ -197,12 +197,19 @@ def build_xlsx(patents: list[dict], fees: list[dict], template=False) -> bytes:
 
 
 
-def xlsx_matrices(data: bytes, row_numbers=None) -> dict[str, list[list]]:
+def xlsx_matrices(data: bytes, row_numbers=None, *, preview=False) -> dict[str, list[list]]:
     ns = {"m":"http://schemas.openxmlformats.org/spreadsheetml/2006/main",
           "r":"http://schemas.openxmlformats.org/officeDocument/2006/relationships",
           "p":"http://schemas.openxmlformats.org/package/2006/relationships"}
     result = {}
+    if len(data) > MAX_XLSX_SIZE:
+        raise ValueError("Excel 文件最大 10 MB。")
     with zipfile.ZipFile(io.BytesIO(data)) as z:
+        if (len(z.infolist()) > 1024
+                or sum(item.file_size for item in z.infolist()) > 64 * 1024 * 1024):
+            raise ValueError("Excel 解压后过大或内部文件过多。")
+        if any(item.flag_bits & 1 for item in z.infolist()):
+            raise ValueError("请先在 Excel 中解除工作簿密码再导入。")
         shared = []
         if "xl/sharedStrings.xml" in z.namelist():
             root = ET.fromstring(z.read("xl/sharedStrings.xml"))
@@ -224,34 +231,76 @@ def xlsx_matrices(data: bytes, row_numbers=None) -> dict[str, list[list]]:
         workbook = ET.fromstring(z.read("xl/workbook.xml"))
         rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
         relation = {node.attrib["Id"]: node.attrib["Target"] for node in rels.findall("p:Relationship", ns)}
-        for sheet in workbook.findall("m:sheets/m:sheet", ns):
+        sheets = workbook.findall("m:sheets/m:sheet", ns)
+        if len(sheets) > 64:
+            raise ValueError("Excel 最多支持 64 张工作表。")
+        used_paths = set()
+        total_slots = 0
+        total_text = 0
+        row_tag = f"{{{ns['m']}}}row"
+        sheet_data_tag = f"{{{ns['m']}}}sheetData"
+        properties = workbook.find("m:workbookPr", ns)
+        date_base = datetime(1904, 1, 1) if properties is not None and properties.get("date1904") in ("1", "true") else datetime(1899, 12, 30)
+        for sheet in sheets:
             name = sheet.attrib.get("name", "")
             numbers = []
             target = relation[sheet.attrib["{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"]]
-            sheet_path = target.lstrip("/") if target.startswith("/") else target if target.startswith("xl/") else "xl/" + target
-            root = ET.fromstring(z.read(sheet_path)); matrix = []
-            for xml_row in root.findall(".//m:sheetData/m:row", ns):
-                values = {}
-                for cell in xml_row.findall("m:c", ns):
-                    ref = cell.attrib.get("r", ""); letters = "".join(c for c in ref if c.isalpha()); index = 0
-                    for char in letters:
-                        index = index * 26 + ord(char.upper()) - 64
-                    cell_type = cell.attrib.get("t"); value = ""
-                    if cell_type == "inlineStr":
-                        value = "".join(node.text or "" for node in cell.findall(".//m:t", ns))
-                    else:
-                        node = cell.find("m:v", ns); raw = node.text if node is not None else ""
-                        value = shared[int(raw)] if cell_type == "s" and raw else raw
-                        style_index = int(cell.attrib.get("s", "0"))
-                        if raw and cell_type != "s" and style_index in date_styles:
-                            try:
-                                value = (datetime(1899, 12, 30) + timedelta(days=float(raw))).strftime("%Y-%m-%d")
-                            except ValueError:
-                                pass
-                    values[index - 1] = value
-                if values:
-                    matrix.append([values.get(i, "") for i in range(max(values) + 1)])
-                    numbers.append(int(xml_row.get("r") or len(matrix)))
+            sheet_path = target.lstrip("/") if target.startswith(("/", "xl/")) else "xl/" + target
+            if sheet_path in used_paths or name in result:
+                raise ValueError("Excel 含有重复工作表。")
+            used_paths.add(sheet_path)
+            matrix = []
+            with z.open(sheet_path) as stream:
+                parent = None
+                for event, node in ET.iterparse(stream, events=("start", "end")):
+                    if event == "start":
+                        if node.tag == sheet_data_tag:
+                            parent = node
+                        continue
+                    if node.tag != row_tag or parent is None:
+                        continue
+                    values = {}
+                    for cell in node.findall("m:c", ns):
+                        ref = re.fullmatch(r"([A-Z]{1,3})[1-9][0-9]{0,6}", cell.get("r", ""))
+                        if not ref:
+                            raise ValueError("Excel 含有无效单元格坐标。")
+                        index = 0
+                        for char in ref[1]:
+                            index = index * 26 + ord(char) - 64
+                        if preview and index > 40:
+                            continue
+                        if index > 512:
+                            raise ValueError("Excel 单张工作表最多支持 512 列。")
+                        cell_type = cell.get("t")
+                        if cell_type == "inlineStr":
+                            value = "".join(part.text or "" for part in cell.findall(".//m:t", ns))
+                        else:
+                            raw = cell.findtext("m:v", default="", namespaces=ns)
+                            value = raw
+                            if cell_type == "s" and raw:
+                                shared_index = int(raw)
+                                if not 0 <= shared_index < len(shared):
+                                    raise ValueError("Excel 含有无效的共享文本。")
+                                value = shared[shared_index]
+                            elif raw and int(cell.get("s", "0")) in date_styles:
+                                try:
+                                    value = (date_base + timedelta(days=float(raw))).strftime("%Y-%m-%d")
+                                except (ValueError, OverflowError):
+                                    pass
+                        total_text += len(value)
+                        if total_text > 32 * 1024 * 1024:
+                            raise ValueError("Excel 单元格文本过多，请分批导入。")
+                        values[index - 1] = value
+                    if values:
+                        width = max(values) + 1
+                        total_slots += width
+                        if (len(matrix) >= 25001 or total_slots > 2_000_000):
+                            raise ValueError("Excel 表格数据过多，请分批导入。")
+                        matrix.append([values.get(i, "") for i in range(width)])
+                        numbers.append(int(node.get("r") or len(matrix)))
+                    parent.remove(node)
+                    if preview and len(matrix) == 200:
+                        break
             result[name] = matrix
             if row_numbers is not None:
                 row_numbers[name] = numbers
@@ -260,13 +309,9 @@ def xlsx_matrices(data: bytes, row_numbers=None) -> dict[str, list[list]]:
 
 
 def preview_xlsx(path):
-    if path.suffix.lower() != '.xlsx' or path.stat().st_size > 10 * 1024 * 1024:
+    if path.suffix.lower() != '.xlsx' or path.stat().st_size > MAX_XLSX_SIZE:
         raise ValueError('表格预览支持 10 MB 以内的 XLSX。')
-    with zipfile.ZipFile(path) as archive:
-        if sum(item.file_size for item in archive.infolist()) > 64 * 1024 * 1024:
-            raise ValueError('表格展开后过大，请下载查看。')
-    return {name: [row[:40] for row in rows[:200]]
-            for name, rows in xlsx_matrices(path.read_bytes()).items()}
+    return xlsx_matrices(path.read_bytes(), preview=True)
 
 
 def parse_standard_patents(matrix: list[list], locations=()) -> list[dict]:
@@ -418,10 +463,10 @@ def enrich_from_fee_matrix(rows: list[dict], matrix: list[list], locations=()) -
 
 
 def numeric_amount(value):
-    text = clean_text(value).replace(",", "")
-    if not text or excel_date(text): return None
+    text = "" if value is None else str(value).strip().replace(",", "")
     try:
-        return float(text)
+        amount = float(text)
+        return amount if math.isfinite(amount) else None
     except ValueError:
         return None
 
@@ -468,7 +513,6 @@ def parse_legacy_fees(matrix: list[list], locations=()) -> list[dict]:
                     "status": "已缴费" if paid_date else "费用记录",
                     "paidDate": paid_date,
                     "note": f"原费用表 {column_name(index + 1)} 列导入",
-                    "sourceKey": f"legacy:{application_number}:{row_index}:{column_name(index + 1)}",
                 })
                 if locations:
                     fees[-1]["location"] = locations[row_index - 1]
@@ -487,12 +531,19 @@ def parse_standard_fees(matrix: list[list], locations=()) -> list[dict]:
             key = mapping.get(header)
             if not key: continue
             value = values[index] if index < len(values) else ""
-            if key in {"dueDate", "paidDate"}: row[key] = excel_date(value)
-            elif key == "amount": row[key] = numeric_amount(value)
-            else: row[key] = clean_text(value)
+            if key in {"dueDate", "paidDate"}:
+                row[key] = excel_date(value)
+            elif key == "amount":
+                row[key] = numeric_amount(value)
+            else:
+                row[key] = clean_text(value)
+            if clean_text(value) and row[key] in ("", None):
+                row["issue"] = f"{header}格式不正确"
+        if row.get("applicationNumber", "").startswith("示例"):
+            continue
         if row.get("applicationNumber") and row.get("feeType"):
-            row["sourceKey"] = f"ledger:{row['applicationNumber']}:{row_index}"
-            row.setdefault("status", "待缴费" if row.get("dueDate") else "费用记录")
+            if not row.get("recordKey") or "status" in row:
+                row["status"] = row.get("status") or ("待缴费" if row.get("dueDate") else "费用记录")
         elif not locations or not any(value not in (None, "") for value in row.values()):
             continue
         if locations:
@@ -538,12 +589,11 @@ def parse_summary_fees(matrix: list[list], locations=(), regions=None) -> list[d
         first_fee = len(rows)
         title = clean_text(value("专利名称"))
         for column, region in region_columns.items():
-            for item_index, (fee_type, amount, raw, currency) in enumerate(parse_fee_detail_entries(value(column), region), 1):
+            for fee_type, amount, raw, currency in parse_fee_detail_entries(value(column), region):
                 rows.append({
                     "applicationNumber": number, "patentTitle": title, "feeRegion": region,
                     "feeType": fee_type, "dueDate": "", "amount": amount, "rawValue": raw,
                     "currency": currency, "status": "费用记录", "paidDate": "", "note": "",
-                    "sourceKey": f"summary:{number}:{row_index}:{region}:{item_index}",
                 })
         next_type = clean_text(value("最近待缴项目"))
         next_due = excel_date(value("最近缴费期限"))
@@ -557,7 +607,6 @@ def parse_summary_fees(matrix: list[list], locations=(), regions=None) -> list[d
                 "dueDate": next_due, "amount": numeric_amount(raw_amount), "rawValue": raw_amount,
                 "currency": currency, "status": clean_text(value("缴费状态")) or ("待缴费" if next_due else "费用记录"),
                 "paidDate": excel_date(value("实际缴费日")), "note": clean_text(value("备注")),
-                "sourceKey": f"summarydue:{number}:{row_index}",
             })
         if locations:
             for fee in rows[first_fee:]:
@@ -570,7 +619,7 @@ def parse_import_xlsx(data: bytes, *, track_rows=False) -> tuple[list[dict], lis
     row_numbers = {}
     sheets = xlsx_matrices(data, row_numbers if track_rows else None)
     locations = {name: [f"{name} · 第 {n} 行" for n in numbers] for name, numbers in row_numbers.items()}
-    sheet = next((name for name in ("专利台账", "专利家族") if name in sheets), next(iter(sheets), ""))
+    sheet = next((name for name in ("专利台账", "专利家族") if name in sheets), next((name for name in sheets if name not in ("缴费台账", "费用汇总", "费用", "填写说明")), ""))
     parser = parse_family_patents if sheet == "专利家族" else parse_standard_patents
     rows = parser(sheets.get(sheet, []), locations.get(sheet, ()))
     enrich_from_fee_matrix(rows, sheets.get("费用", []), locations.get("费用", ()))
@@ -584,8 +633,9 @@ def parse_import_xlsx(data: bytes, *, track_rows=False) -> tuple[list[dict], lis
         elif track_rows:
             skipped.append(row)
     regions = {number: row.get("countryRegion") for number, row in unique.items()}
+    if "缴费台账" in sheets:
+        return [*unique.values(), *skipped], parse_standard_fees(sheets["缴费台账"], locations.get("缴费台账", ()))
     fee_rows = parse_summary_fees(sheets.get("费用汇总", []), locations.get("费用汇总", ()), regions)
-    fee_rows.extend(parse_standard_fees(sheets.get("缴费台账", []), locations.get("缴费台账", ())))
     if "费用" in sheets:
         fee_rows.extend(parse_legacy_fees(sheets["费用"], locations.get("费用", ())))
     return [*unique.values(), *skipped], fee_rows

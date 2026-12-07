@@ -1,4 +1,4 @@
-﻿param([string]$Python = "", [string]$TesseractExe = "", [switch]$NoPause)
+﻿param([string]$Python = "", [string]$TesseractExe = "", [switch]$NoPause, [switch]$PortableZip)
 $ErrorActionPreference = "Stop"
 $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $env:PYTHONUTF8 = "1"
@@ -46,6 +46,7 @@ try {
         $Python = (Resolve-Path -LiteralPath $Python).Path
     }
     $arguments = @('-m', 'build_tools.windows')
+    if ($PortableZip) { $arguments += '--portable-zip' }
     if ($TesseractExe) {
         $runtimePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TesseractExe)
         $arguments += @('--tesseract', $runtimePath)

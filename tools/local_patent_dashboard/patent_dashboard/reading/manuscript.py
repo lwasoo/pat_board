@@ -1,5 +1,6 @@
 """Patent sections and figure links derived from a single local Word manuscript."""
-from functools import lru_cache
+import hashlib
+from collections import OrderedDict
 from io import BytesIO
 import os
 import re
@@ -34,6 +35,11 @@ PART = re.compile(rf'(?<![A-Za-z0-9.]){PART_KEY.pattern}(?![A-Za-z0-9]|\.\d)', r
 NON_COMPONENT = re.compile(r'权利要求\s*$|(?:\b(?:claims?|embodiments?|pages?|sheets?)\s*)$', re.I)
 UNIT = re.compile(r'\s*(?:[%％°]|[mk]?(?:Hz|V|A|Ω)\b|mm\b|年|月|日)', re.I)
 ENGINE_SLOTS = threading.BoundedSemaphore(2)
+DOCUMENT_CACHE = OrderedDict()
+DOCUMENT_LOCK = threading.Lock()
+DOCUMENT_CACHE_BYTES = 96 * 1024 * 1024
+LABEL_CACHE = OrderedDict()
+LABEL_LOCK = threading.Lock()
 
 
 def drawing_sheets(rows):
@@ -171,8 +177,7 @@ def media_dimensions(mime, data):
     return None
 
 
-@lru_cache(maxsize=4)
-def read_version(path, modified, changed, size):
+def read_version(path):
     rows, media = read_word(path, include_media=True)
     claim_rows, description, figures = split_sections(rows)
     claims = grouped_claims(claim_rows)
@@ -195,7 +200,18 @@ def read_version(path, modified, changed, size):
 
 def word_reader(path):
     stat = path.stat()
-    return read_version(path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+    key = path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+    with DOCUMENT_LOCK:
+        if key in DOCUMENT_CACHE:
+            DOCUMENT_CACHE.move_to_end(key)
+            return DOCUMENT_CACHE[key][0]
+        result = read_version(path)
+        weight = max(stat.st_size, sum(len(image) for _, image in result[1]))
+        if weight <= DOCUMENT_CACHE_BYTES:
+            DOCUMENT_CACHE[key] = result, weight
+            while len(DOCUMENT_CACHE) > 4 or sum(size for _, size in DOCUMENT_CACHE.values()) > DOCUMENT_CACHE_BYTES:
+                DOCUMENT_CACHE.popitem(last=False)
+        return result
 
 
 def tesseract_labels(command, image, mode):
@@ -233,7 +249,6 @@ def overlaps(a,b):
     return w > 0 and h > 0 and w*h >= 0.6*min(a['w']*a['h'],b['w']*b['h'])
 
 
-@lru_cache(maxsize=256)
 def recognize_labels(command, image):
     sparse = tesseract_labels(command,image,11)
     block = tesseract_labels(command,image,6)
@@ -247,7 +262,6 @@ def recognize_labels(command, image):
     return labels
 
 
-@lru_cache(maxsize=128)
 def word_model_labels(image):
     from PIL import Image
 
@@ -268,10 +282,26 @@ def word_model_labels(image):
     return sorted(labels,key=lambda label:label['confidence'],reverse=True)
 
 
-def image_labels(image):
+def cached_labels(key, recognize, *args):
+    with LABEL_LOCK:
+        if key in LABEL_CACHE:
+            LABEL_CACHE.move_to_end(key)
+            return LABEL_CACHE[key]
+    result = recognize(*args)
+    # Keep only coordinates and recognized strings. Images belong to the Word cache.
+    with LABEL_LOCK:
+        LABEL_CACHE[key] = result
+        LABEL_CACHE.move_to_end(key)
+        if len(LABEL_CACHE) > 384:
+            LABEL_CACHE.popitem(last=False)
+    return result
+
+
+def image_labels(image, version=None):
+    version = version or hashlib.sha256(image).hexdigest()
     notice = ''
     try:
-        primary = word_model_labels(image)
+        primary = cached_labels(("model", version), word_model_labels, image)
     except Exception:
         # A source install can still use its existing local Tesseract engine.
         primary = []
@@ -280,7 +310,7 @@ def image_labels(image):
     if not command:
         return {'labels':primary,'notice':notice}
     try:
-        secondary = recognize_labels(command,image)
+        secondary = cached_labels(("tesseract", command, version), recognize_labels, command, image)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         return {'labels':primary,'notice':notice and str(exc)}
     # Prefer the learned detector at the same location, while keeping alternate

@@ -11,10 +11,30 @@ $vendor = Join-Path $root '.offline-build'
 $manifest = Get-Content -LiteralPath (Join-Path $vendor 'manifest.json') -Raw | ConvertFrom-Json
 $marker = Join-Path $root '.build-python\.deps-sha256'
 $targets = @('.build-python', 'tools\local_patent_dashboard\ocr\tesseract', 'tools\local_patent_dashboard\ocr\tessdata')
-if ((Test-Path -LiteralPath $marker) -and ((Get-Content -LiteralPath $marker -Raw).Trim() -eq $manifest.sha256)) {
-    $complete = $true
-    foreach ($target in $targets) { if (-not (Test-Path -LiteralPath (Join-Path $root $target))) { $complete = $false } }
-    if ($complete) { return }
+$requiredFiles = @(
+    '.build-python\python.exe',
+    '.build-python\python311.dll',
+    '.build-python\DLLs\_sqlite3.pyd',
+    '.build-python\Lib\zipfile.py',
+    '.build-python\Lib\site-packages\PyInstaller\__init__.py',
+    'tools\local_patent_dashboard\ocr\tesseract\tesseract.exe',
+    'tools\local_patent_dashboard\ocr\tesseract\libtesseract-5.dll',
+    'tools\local_patent_dashboard\ocr\tesseract\libleptonica-6.dll',
+    'tools\local_patent_dashboard\ocr\tessdata\eng.traineddata'
+)
+function Test-DependencyFiles([string]$Directory) {
+    foreach ($name in $requiredFiles) {
+        $path = Join-Path $Directory $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+            return $false
+        }
+    }
+    return $true
+}
+if ((Test-Path -LiteralPath $marker -PathType Leaf) -and
+    ((Get-Content -LiteralPath $marker -Raw).Trim() -eq $manifest.sha256) -and
+    (Test-DependencyFiles $root)) {
+    return
 }
 Write-Host '正在校验并解压仓库内的编译依赖，首次运行需要等待片刻。' -ForegroundColor Cyan
 $stage = Join-Path $root ('.build-cache\restore-' + [Guid]::NewGuid().ToString('N'))
@@ -39,10 +59,7 @@ try {
     if ((Get-DependencyHash $archive) -ne $manifest.sha256) { throw '完整依赖包校验失败。' }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $unpacked)
-    foreach ($target in $targets) {
-        $source = Join-Path $unpacked $target
-        if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "依赖包缺少目录：$target" }
-    }
+    if (-not (Test-DependencyFiles $unpacked)) { throw '依赖包含缺失或空白的运行文件。' }
     try {
         foreach ($target in $targets) {
             $destination = Join-Path $root $target

@@ -1,6 +1,8 @@
 """Read family directories and manage ordinary attachments."""
 import hashlib
 import shutil
+import stat
+from collections import Counter
 from contextlib import closing
 
 from patent_dashboard import config as settings
@@ -30,23 +32,27 @@ def resolve(root, relative):
 
 def entries(root, directory, search, recursive=False):
     result = []
-    if not directory.exists():
-        return result
     pending = [directory]
+    needle = search.casefold()
     while pending:
-        for path in pending.pop().iterdir():
+        try:
+            children = list(pending.pop().iterdir())
+        except FileNotFoundError:
+            continue
+        for path in children:
             if path.name.startswith('.') or path.name == '_原文':
                 continue
             try:
                 storage.child(path.parent, path.name)
-            except ValueError:
+                metadata = path.stat()
+            except (ValueError, FileNotFoundError):
                 continue
-            folder = path.is_dir()
+            folder = stat.S_ISDIR(metadata.st_mode)
             if folder and (search or recursive):
                 pending.append(path)
-            if search.casefold() in path.name.casefold():
+            if needle in path.name.casefold():
                 result.append({'name':path.name, 'path':path.relative_to(root).as_posix(),
-                               'folder':folder, 'size':0 if folder else path.stat().st_size})
+                               'folder':folder, 'size':0 if folder else metadata.st_size})
     return sorted(result, key=lambda entry: (not entry['folder'], entry['path'].casefold()))
 
 
@@ -63,7 +69,10 @@ def listing(record_id, library, relative, search):
                  for name in MEMBER_SECTIONS] + [entry for entry in items if not entry['folder'] or entry['name'] not in MEMBER_SECTIONS]
     if not relative and record and search.casefold() in record['file_name'].casefold():
         items.insert(0, {'name':record['file_name'], 'original':True, 'version':docs.managed_path(record['object_path']).parent.name, 'size':record['size'], 'path':''})
-    return {'folder':root.name, 'title':title, 'items':items}
+    table = 'reading_items' if library else 'patents'
+    with closing(connect()) as conn:
+        legacy = conn.execute(f'SELECT legacy_folder FROM {table} WHERE id=?', (record_id,)).fetchone()
+    return {'folder':root.name, 'title':title, 'items':items, 'legacyFolder':legacy[0] if legacy else ''}
 
 
 def catalog(search, within=None):
@@ -72,21 +81,28 @@ def catalog(search, within=None):
     needle = search.casefold()
     with closing(connect()) as conn:
         membership = {(m['scope'],m['id']) for m in family_members(conn, within)} if within else None
-        for table, docs_table, scope in [('reading_items','reading_documents','library'), ('patents','patent_documents','ledger')]:
-            rows = conn.execute(f"""SELECT p.id,p.title,p.publication_number,p.folder_name,p.tags,d.file_name
-                FROM {table} p LEFT JOIN {docs_table} d ON p.id=d.patent_id ORDER BY p.id DESC""")
-            for row in rows:
-                if membership is not None and (scope,row['id']) not in membership:
-                    continue
-                folder = row['folder_name']
-                label = folder or row['publication_number'] or row['title']
-                record = {'id':row['id'], 'scope':scope, 'title':row['title'], 'number':label}
-                if not search or any(needle in (value or '').casefold() for value in (label,row['title'],row['file_name'],row['tags'])):
-                    items.append({**record, 'path':'', 'name':row['title']})
-                if search and folder:
-                    root = storage.child(storage.documents_dir(), folder)
-                    for entry in entries(root, root, search):
-                        items.append({**record, **entry})
+        with storage.FILE_LOCK:
+            rows = list(conn.execute("""SELECT 'library' scope,r.id,r.title,r.publication_number,'' application_number,
+                       r.folder_name,r.tags,d.file_name FROM reading_items r
+                       LEFT JOIN reading_documents d ON r.id=d.patent_id
+                UNION ALL SELECT 'ledger',p.id,p.title,p.publication_number,p.application_number,p.folder_name,
+                       p.tags,d.file_name FROM patents p LEFT JOIN patent_documents d ON p.id=d.patent_id
+                ORDER BY id DESC"""))
+        folder_counts = Counter(row['folder_name'].casefold() for row in rows if row['folder_name'])
+        for row in rows:
+            scope = row['scope']
+            if membership is not None and (scope,row['id']) not in membership:
+                continue
+            folder = row['folder_name']
+            label = folder or row['publication_number'] or row['application_number'] or row['title']
+            record = {'id':row['id'], 'scope':scope, 'title':row['title'], 'number':label}
+            fields = (label, row['application_number'], row['publication_number'], row['title'], row['file_name'], row['tags'])
+            if not search or any(needle in (value or '').casefold() for value in fields):
+                items.append({**record, 'path':'', 'name':row['title']})
+            if search and folder and folder_counts[folder.casefold()] == 1:
+                root = storage.child(storage.documents_dir(), folder)
+                for entry in entries(root, root, search):
+                    items.append({**record, **entry})
         families = family_catalog(conn)
         if search:
             for family in families:

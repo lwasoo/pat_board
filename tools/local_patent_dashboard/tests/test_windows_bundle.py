@@ -1,6 +1,7 @@
 """Portable bundle filesystem/validation regressions; native Windows is not emulated."""
 import subprocess
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
@@ -145,12 +146,34 @@ class WindowsBundleTests(unittest.TestCase):
                 with (self.subTest(code=code), patch.object(app.sys,'argv',['app','--check-runtime']),
                       patch.object(app.settings,'STATIC_DIR',static_dir),
                       patch.object(app,'initialize_database') as database,
-                      patch.object(app,'ThreadingHTTPServer') as http):
+                      patch.object(app,'LocalServer') as http):
                     with self.assertRaises(SystemExit) as result:
                         app.main()
                     self.assertEqual(result.exception.code,code)
                     database.assert_not_called()
                     http.assert_not_called()
+
+    def test_same_port_cannot_open_a_different_dashboard_database(self):
+        server = app.LocalServer(('127.0.0.1', 0), app.PatentHandler)
+        self.addCleanup(server.server_close)
+        with patch.object(app.settings, 'DB_PATH', self.root/'a/patents.db'):
+            server.instance_key = app.settings.instance_key()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        config = dict(host='127.0.0.1', port=server.server_port, open_browser=False)
+        with (patch.object(app, 'load_config', return_value=config), patch.object(app.webbrowser, 'open') as browser,
+              patch.object(app, 'initialize_database') as initialize, patch.object(app.sys, 'argv', ['app']),
+              patch.object(app.sys, 'platform', 'test')):
+            with patch.object(app.settings, 'DB_PATH', self.root/'a/patents.db'):
+                app.main()
+                browser.assert_not_called()
+                initialize.assert_not_called()
+            with patch.object(app.settings, 'DB_PATH', self.root/'b/patents.db'):
+                with self.assertRaises(SystemExit) as failure:
+                    app.main()
+                self.assertEqual(failure.exception.code, 1)
+                browser.assert_not_called()
+                initialize.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

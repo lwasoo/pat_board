@@ -1,11 +1,13 @@
 """HTTP endpoints for file search, browsing and transfer."""
 import shutil
+import sqlite3
 import tempfile
 import urllib.parse
 from contextlib import ExitStack, closing
 
 from patent_dashboard.database import connect, family_exists
 from patent_dashboard.documents import legacy_pdf as docs, storage
+from patent_dashboard.families import preserve_family_archive
 from patent_dashboard.documents.catalog import (
     FAMILY_SECTIONS, SECTIONS, add_entry, catalog, entries, family_file_root, listing, resolve,
 )
@@ -60,15 +62,19 @@ def handle_files(handler, method):
             if method == 'POST' and action == 'upload':
                 upload = files.enter_context(tempfile.TemporaryFile())
                 stage_upload(handler.rfile, int(handler.headers['Content-Length']), upload)
+            if catalog_request:
+                handler.json_response(catalog(query.get('q', '').strip(), query.get('within')))
+                return True
             with storage.FILE_LOCK:
                 if family is not None:
-                    with closing(connect()) as conn:
-                        if not family_exists(conn, family):
-                            raise FileNotFoundError('专利家族不存在。')
-                        root = family_file_root(family, conn)
-                if catalog_request:
-                    response = catalog(query.get('q', '').strip(), query.get('within'))
-                elif method == 'GET' and not action:
+                    conn = files.enter_context(closing(connect()))
+                    files.enter_context(conn)
+                    if method == 'POST':
+                        conn.execute('BEGIN IMMEDIATE')
+                    if not family_exists(conn, family):
+                        raise FileNotFoundError('专利家族不存在。')
+                    root = family_file_root(family, conn)
+                if method == 'GET' and not action:
                     search = query.get('q', '').strip()
                     if family is None:
                         response = listing(record_id, library, relative, search)
@@ -96,7 +102,11 @@ def handle_files(handler, method):
                             raise ValueError('前案与定稿请上传 Word 文档。')
                         if upload and section in ('公开版','授权版') and dest.suffix.lower() != '.pdf':
                             raise ValueError('公开版和授权版请上传 PDF。')
+                        if family is not None:
+                            preserve_family_archive(conn, family, writing=True)
                         add_entry(dest, upload)
+                        if family is not None:
+                            conn.commit()
                     elif method == 'DELETE' and action == 'original' and not relative:
                         if not record or docs.managed_path(record['object_path']).parent.name != query.get('version'):
                             raise ValueError('原文版本已变更，请刷新后再删除。')
@@ -122,6 +132,6 @@ def handle_files(handler, method):
         handler.json_response({'error':'文件、目录或专利已不存在。'}, 404)
     except FileExistsError:
         handler.json_response({'error':'名称已存在。'}, 409)
-    except (ValueError, TypeError, KeyError, OSError) as exc:
+    except (ValueError, TypeError, KeyError, OSError, sqlite3.Error) as exc:
         handler.json_response({'error':str(exc)}, 400)
     return True

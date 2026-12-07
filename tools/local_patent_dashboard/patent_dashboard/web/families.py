@@ -41,9 +41,11 @@ def handle_family(handler, method):
                 data={'id':upsert_patent(conn,body)}
             elif method=='POST' and op=='move':
                 family=handler.read_json()['family']
-                if not any(f['number']==family for f in catalog(conn)):
+                conn.execute('BEGIN IMMEDIATE')
+                if not family_exists(conn,family):
                     raise ValueError('请选择已有家族。')
-                conn.execute(f'UPDATE {table} SET family_number=? WHERE id=?',(family,record_id))
+                if not conn.execute(f'UPDATE {table} SET family_number=? WHERE id=?',(family,record_id)).rowcount:
+                    raise FileNotFoundError('专利记录不存在。')
                 data={'family':family}
             elif method=='GET' and op=='attachments':
                 data={'items':family_attachments(conn,q['family'],q['section'])}
@@ -89,7 +91,7 @@ def handle_family(handler, method):
                         data={'label':save_label_box(conn,image_key,handler.read_json(),document)}
                     else:
                         manual=saved_label_boxes(conn,image_key)
-                        data=image_labels(image)
+                        data=image_labels(image, version)
                         overridden={label['key'] for label in manual}
                         data['labels']=manual+[label for label in data['labels'] if label['key'] not in overridden]
                         data['version']=version

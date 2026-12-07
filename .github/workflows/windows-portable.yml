@@ -2,7 +2,7 @@ name: Windows offline family board
 on:
   push:
     branches: [trial/patent-reader]
-    paths: ['tools/local_patent_dashboard/**', 'build.ps1', 'build.bat', '.github/workflows/windows-portable.yml']
+    paths: ['tools/local_patent_dashboard/**', 'build.ps1', 'build.bat', 'restore_build_deps.ps1', '.offline-build/**', '.github/workflows/windows-portable.yml']
 permissions:
   contents: read
 jobs:
@@ -13,9 +13,31 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
       - name: Restore repository dependencies and verify the Windows executable
         shell: powershell
-        run: .\build.ps1 -NoPause
+        run: .\build.ps1 -NoPause -PortableZip
+      - name: Check that the portable archive includes OCR and excludes local data
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path 'outputs/patent-dashboard-windows-x64.zip'))
+          try {
+            $names = $zip.Entries.FullName
+            foreach ($suffix in @('/*.exe', '/ocr/tesseract/tesseract.exe', '/ocr/tessdata/eng.traineddata', '/start.bat')) {
+              if (-not ($names -like "*$suffix")) { throw "Missing portable file $suffix" }
+            }
+            if ($names -like '*/data/*') { throw 'Portable archive contains local data' }
+          } finally { $zip.Dispose() }
+      - name: Verify recovery from a missing OCR model
+        shell: powershell
+        run: |
+          $model = 'tools/local_patent_dashboard/ocr/tessdata/eng.traineddata'
+          Remove-Item -LiteralPath $model
+          .\restore_build_deps.ps1
+          if (-not (Test-Path -LiteralPath $model -PathType Leaf)) { throw 'OCR model was not restored' }
+      - name: Run dashboard regressions with the offline Python runtime
+        shell: powershell
+        run: .\.build-python\python.exe -m unittest discover -q -s tools/local_patent_dashboard
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: patent-family-board-windows-x64
-          path: outputs/单机版专利看板/*.exe
+          path: outputs/patent-dashboard-windows-x64.zip
           if-no-files-found: error

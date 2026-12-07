@@ -79,7 +79,8 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
             return
         route = self.route()
         if route.path == "/health":
-            return self.json_response({"ok": True, "mode": "local", "database": str(settings.DB_PATH.name)})
+            return self.json_response({"ok": True, "mode": "local", "database": settings.DB_PATH.name,
+                                       "instance": getattr(self.server, "instance_key", None)})
         if route.path.startswith("/api/notifications"):
             return self.json_response({"error": "离线版已停用推送。"}, 410)
         if not ledger.read_ledger(self, route):

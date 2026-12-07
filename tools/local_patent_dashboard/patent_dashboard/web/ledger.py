@@ -36,7 +36,7 @@ def read_ledger(handler, route):
             fees = [dict(row) for row in conn.execute("""SELECT f.id, f.patent_id AS patentId,
             p.application_number AS applicationNumber, p.title AS patentTitle, f.fee_type AS feeType,
             f.fee_region AS feeRegion, f.due_date AS dueDate, f.amount, f.raw_value AS rawValue,
-            f.currency, f.status, f.paid_date AS paidDate, f.note
+            f.currency, f.status, f.paid_date AS paidDate, f.note, f.record_key AS recordKey
             FROM fees f JOIN patents p ON p.id=f.patent_id ORDER BY f.due_date""") if row["patentId"] in selected]
         stamp = datetime.now().strftime("%Y%m%d")
         handler.bytes_response(build_xlsx(patents, fees), XLSX_MIME_TYPE, f"专利台账导出-{stamp}.xlsx")

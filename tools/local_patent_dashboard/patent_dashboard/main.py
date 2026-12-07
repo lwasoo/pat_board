@@ -1,5 +1,6 @@
 """Start the dashboard or run the checks used by the offline Windows bundle."""
 import json
+import socket
 from pathlib import Path
 import sys
 import tempfile
@@ -16,15 +17,24 @@ from patent_dashboard.database import initialize_database
 from patent_dashboard.web.server import PatentHandler
 
 
+class LocalServer(ThreadingHTTPServer):
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def server_url(config: dict) -> str:
     return f"http://127.0.0.1:{config['port']}"
 
 
-def existing_server(url: str) -> bool:
+def existing_server(url: str, instance: str) -> bool:
     try:
         with urllib.request.urlopen(url + "/health", timeout=1.5) as response:
-            return json.load(response).get("mode") == "local"
-    except Exception:
+            health = json.load(response)
+            return isinstance(health, dict) and health.get("instance") == instance
+    except (OSError, ValueError):
         return False
 
 
@@ -70,21 +80,26 @@ def main() -> None:
         return
     config = load_config()
     url = server_url(config)
-    if existing_server(url):
-        webbrowser.open(url)
-        return
-    initialize_database()
+    instance = settings.instance_key()
     try:
-        server = ThreadingHTTPServer((config["host"], config["port"]), PatentHandler)
+        server = LocalServer((config["host"], config["port"]), PatentHandler)
     except OSError as exc:
-        message = f"启动失败：无法监听端口 {config['port']}。\n{exc}"
+        if existing_server(url, instance):
+            if config["open_browser"]:
+                webbrowser.open(url)
+            return
+        message = (f"启动失败，无法使用本机端口 {config['port']}。"
+                   "请退出占用端口的程序，或在 local_config.json 中换一个端口。"
+                   f"\n{exc}")
         if sys.platform == 'win32':
             import ctypes
             ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x10)
         else:
             print(message, file=sys.stderr)
-        return
-    if config["open_browser"]:
-        threading.Thread(target=lambda: (time.sleep(0.7), webbrowser.open(url)), daemon=True).start()
-    server.serve_forever(poll_interval=0.3)
-    server.server_close()
+        raise SystemExit(1)
+    with server:
+        server.instance_key = instance
+        initialize_database()
+        if config["open_browser"]:
+            threading.Thread(target=lambda: (time.sleep(0.7), webbrowser.open(url)), daemon=True).start()
+        server.serve_forever(poll_interval=0.3)

@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS reading_documents (
   uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS family_profiles (
-  number TEXT PRIMARY KEY, name TEXT NOT NULL, filed TEXT NOT NULL, inventors TEXT NOT NULL, tags TEXT NOT NULL
+  number TEXT PRIMARY KEY, name TEXT NOT NULL, filed TEXT NOT NULL, inventors TEXT NOT NULL, tags TEXT NOT NULL,
+  archive_only INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS family_file_keys (
   number TEXT PRIMARY KEY, storage_key TEXT NOT NULL UNIQUE
@@ -98,6 +99,7 @@ CREATE TABLE IF NOT EXISTS fees (
   FOREIGN KEY (patent_id) REFERENCES patents(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_fees_due_status ON fees(due_date,status);
+CREATE INDEX IF NOT EXISTS idx_fees_patent ON fees(patent_id);
 """
 
 
@@ -148,8 +150,11 @@ def family_catalog(conn):
         family['inventors'] = ' '.join(names)
     for row in conn.execute('SELECT * FROM family_profiles'):
         family = families.setdefault(row['number'],{'members':[]})
-        for key in row.keys():
-            family[key] = row[key] or family.get(key,'')
+        for key in ('number', 'name', 'filed', 'inventors', 'tags'):
+            if row['archive_only']:
+                family[key] = family.get(key) or row[key]
+            else:
+                family[key] = row[key] or family.get(key, '')
     return sorted(families.values(),key=lambda f:(f['filed'],f['number']),reverse=True)
 
 
@@ -159,6 +164,8 @@ def family_exists(conn, number):
 
 
 def initialize_database() -> None:
+    from patent_dashboard.families import preserve_family_archive
+
     with connect() as conn:
         conn.executescript(SCHEMA)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(patents)")}
@@ -186,7 +193,7 @@ def initialize_database() -> None:
                 conn.execute(f"ALTER TABLE patents ADD COLUMN {name} {definition}")
         for table in ('patents', 'reading_items'):
             columns = {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}
-            for field in ('folder_name', 'tags'):
+            for field in ('folder_name', 'legacy_folder', 'tags'):
                 if field not in columns:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
         for table in ('patents', 'reading_items'):
@@ -194,6 +201,11 @@ def initialize_database() -> None:
             for field in ('main_draft', 'prior_draft', *(['family_number'] if table == 'reading_items' else [])):
                 if field not in columns:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
+        for table in ('patents', 'reading_items'):
+            conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_folder ON {table}(folder_name COLLATE NOCASE)")
+        family_columns = {row[1] for row in conn.execute("PRAGMA table_info(family_profiles)")}
+        if "archive_only" not in family_columns:
+            conn.execute("ALTER TABLE family_profiles ADD COLUMN archive_only INTEGER NOT NULL DEFAULT 0")
         fee_columns = {row[1] for row in conn.execute("PRAGMA table_info(fees)")}
         fee_migrations = {
             "fee_region": "TEXT NOT NULL DEFAULT ''",
@@ -204,8 +216,15 @@ def initialize_database() -> None:
         for name, definition in fee_migrations.items():
             if name not in fee_columns:
                 conn.execute(f"ALTER TABLE fees ADD COLUMN {name} {definition}")
-        conn.execute("DROP INDEX IF EXISTS idx_fees_source_key")
-        conn.execute("CREATE UNIQUE INDEX idx_fees_source_key ON fees(source_key)")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_fees_source_key ON fees(source_key)")
+        if "record_key" not in fee_columns:
+            conn.execute("ALTER TABLE fees ADD COLUMN record_key TEXT")
+            conn.execute("UPDATE fees SET record_key=lower(hex(randomblob(16)))")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_fees_record_key ON fees(record_key)")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS assign_fee_record_key
+            AFTER INSERT ON fees WHEN NEW.record_key IS NULL BEGIN
+                UPDATE fees SET record_key=lower(hex(randomblob(16))) WHERE id=NEW.id;
+            END""")
         conn.execute("""UPDATE patents SET country_region=CASE
             WHEN UPPER(REPLACE(application_number,' ','')) LIKE 'EP%' THEN '欧洲'
             WHEN UPPER(REPLACE(application_number,' ','')) LIKE 'IN%' THEN '印度'
@@ -218,6 +237,10 @@ def initialize_database() -> None:
              UPPER(REPLACE(application_number,' ','')) LIKE 'PCT%' OR UPPER(REPLACE(application_number,' ','')) LIKE 'WO%' OR application_number LIKE '%/%'))""")
         conn.execute("UPDATE patents SET family_number=application_number WHERE family_number IS NULL OR TRIM(family_number)='' ")
         conn.execute("UPDATE patents SET family_name=title WHERE family_name IS NULL OR TRIM(family_name)='' ")
+
+        if (settings.DATA_DIR / 'families').is_dir():
+            for number in dict.fromkeys(member['family'] for member in family_members(conn)):
+                preserve_family_archive(conn, number)
 
 
 
@@ -253,21 +276,24 @@ def upsert_patent(conn: sqlite3.Connection, payload: dict, source="manual") -> i
 
 
 
-def upsert_imported_fee(conn: sqlite3.Connection, patent_id: int, payload: dict) -> int:
-    source_key = clean_text(payload.get("sourceKey"))
-    if not source_key:
-        raise ValueError("导入费用缺少来源编号。")
-    amount = payload.get("amount")
-    result = conn.execute(
-        """INSERT INTO fees(patent_id,fee_type,fee_region,due_date,amount,raw_value,currency,status,paid_date,note,source,source_key)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(source_key) DO UPDATE SET patent_id=excluded.patent_id,fee_type=excluded.fee_type,
-        fee_region=excluded.fee_region,due_date=excluded.due_date,amount=excluded.amount,raw_value=excluded.raw_value,
-        currency=excluded.currency,status=excluded.status,paid_date=excluded.paid_date,note=excluded.note,
-        source=excluded.source,updated_at=CURRENT_TIMESTAMP""",
-        (patent_id, clean_text(payload.get("feeType"), "其他"), clean_text(payload.get("feeRegion")),
-         clean_text(payload.get("dueDate")), amount, clean_text(payload.get("rawValue")),
-         clean_text(payload.get("currency"), "CNY"), clean_text(payload.get("status"), "费用记录"),
-         clean_text(payload.get("paidDate")) or None, clean_text(payload.get("note")), "excel", source_key),
-    )
-    return int(conn.execute("SELECT id FROM fees WHERE source_key=?", (source_key,)).fetchone()[0])
+FEE_FIELDS = (
+    ("fee_type", "feeType", "其他"), ("fee_region", "feeRegion", ""), ("due_date", "dueDate", ""),
+    ("amount", "amount", None), ("raw_value", "rawValue", ""), ("currency", "currency", "CNY"),
+    ("status", "status", "费用记录"), ("paid_date", "paidDate", None), ("note", "note", ""),
+)
+
+
+def fee_values(payload):
+    return tuple(payload.get(key, default) if key == "amount" else clean_text(payload.get(key), default or "") or default
+                 for _, key, default in FEE_FIELDS)
+
+
+def save_imported_fee(conn, patent_id, values, *, fee_id=None, record_key=None, source_key=None):
+    if fee_id is None:
+        conn.execute("""INSERT INTO fees(patent_id,fee_type,fee_region,due_date,amount,raw_value,currency,status,
+            paid_date,note,source,record_key,source_key) VALUES(?,?,?,?,?,?,?,?,?,?,'excel',?,?)""",
+            (patent_id, *values, record_key, source_key))
+    else:
+        conn.execute("""UPDATE fees SET fee_type=?,fee_region=?,due_date=?,amount=?,raw_value=?,currency=?,
+            status=?,paid_date=?,note=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND source='excel'""",
+            (*values, fee_id))

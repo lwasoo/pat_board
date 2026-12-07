@@ -8,6 +8,22 @@ from patent_dashboard.documents.storage import FILE_LOCK
 from patent_dashboard.items import keyword_list
 
 
+def preserve_family_archive(conn, number, *, writing=False):
+    if conn.execute('SELECT 1 FROM family_profiles WHERE number=?', (number,)).fetchone():
+        return
+    root = family_file_root(number, conn)
+    if not writing and not (root.is_dir() and any(root.iterdir())):
+        return
+    members = family_members(conn, number)
+    if not members:
+        return
+    first = members[0]
+    inventors = ' '.join(dict.fromkeys(name for member in members for name in (member['inventors'] or '').split()))
+    conn.execute('INSERT INTO family_profiles(number,name,filed,inventors,tags,archive_only) VALUES(?,?,?,?,?,1) ON CONFLICT(number) DO NOTHING',
+                 (number, first['familyName'] or first['title'],
+                  next((member['filed'] for member in members if member['filed']), ''), inventors, ''))
+
+
 def family_attachments(conn, number, section):
     if section not in FAMILY_SECTIONS:
         raise ValueError('家族资料类别无效。')
@@ -79,7 +95,7 @@ def save_profile(conn, body):
         conn.execute("UPDATE patents SET family_number=?,family_name=? "
                      "WHERE coalesce(nullif(family_number,''),application_number)=?",
                      (number,name,previous if previous is not None else number))
-        conn.execute('INSERT INTO family_profiles VALUES(?,?,?,?,?) ON CONFLICT(number) DO UPDATE SET '
-                     'name=excluded.name,filed=excluded.filed,inventors=excluded.inventors,tags=excluded.tags',
+        conn.execute('INSERT INTO family_profiles(number,name,filed,inventors,tags) VALUES(?,?,?,?,?) ON CONFLICT(number) DO UPDATE SET '
+                     'name=excluded.name,filed=excluded.filed,inventors=excluded.inventors,tags=excluded.tags,archive_only=0',
                      (number,name,body['filed'],body['inventors'].strip(),keyword_list(body['tags'])))
     return {'number':number}
