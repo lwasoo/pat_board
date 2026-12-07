@@ -511,7 +511,7 @@ def parse_fee_detail_entries(value, region: str) -> list[tuple[str, float | None
 
 
 
-def parse_summary_fees(matrix: list[list], locations=()) -> list[dict]:
+def parse_summary_fees(matrix: list[list], locations=(), regions=None) -> list[dict]:
     if not matrix:
         return []
     headers = [clean_text(value) for value in matrix[0]]
@@ -538,11 +538,12 @@ def parse_summary_fees(matrix: list[list], locations=()) -> list[dict]:
         next_type = clean_text(value("最近待缴项目"))
         next_due = excel_date(value("最近缴费期限"))
         if next_type or next_due:
-            currency = clean_text(value("币种")) or fee_currency(infer_country(number), "")
+            region = (regions or {}).get(number) or infer_country(number)
+            currency = clean_text(value("币种")) or fee_currency(region, "")
             raw_amount = clean_text(value("最近待缴金额"))
             rows.append({
                 "applicationNumber": number, "patentTitle": title,
-                "feeRegion": infer_country(number), "feeType": next_type or "待缴费用",
+                "feeRegion": region, "feeType": next_type or "待缴费用",
                 "dueDate": next_due, "amount": numeric_amount(raw_amount), "rawValue": raw_amount,
                 "currency": currency, "status": clean_text(value("缴费状态")) or ("待缴费" if next_due else "费用记录"),
                 "paidDate": excel_date(value("实际缴费日")), "note": clean_text(value("备注")),
@@ -572,7 +573,8 @@ def parse_import_xlsx(data: bytes, *, track_rows=False) -> tuple[list[dict], lis
             unique[number] = {**unique.get(number, {}), **nonempty}
         elif track_rows:
             skipped.append(row)
-    fee_rows = parse_summary_fees(sheets.get("费用汇总", []), locations.get("费用汇总", ()))
+    regions = {number: row.get("countryRegion") for number, row in unique.items()}
+    fee_rows = parse_summary_fees(sheets.get("费用汇总", []), locations.get("费用汇总", ()), regions)
     fee_rows.extend(parse_standard_fees(sheets.get("缴费台账", []), locations.get("缴费台账", ())))
     if "费用" in sheets:
         fee_rows.extend(parse_legacy_fees(sheets["费用"], locations.get("费用", ())))

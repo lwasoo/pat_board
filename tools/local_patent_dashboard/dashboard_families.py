@@ -10,8 +10,8 @@ from dashboard_excel import xlsx_matrices
 from contextlib import closing
 
 from dashboard_database import connect, family_catalog as catalog, family_exists, family_members, upsert_patent
-from dashboard_documents import _LOCK
-from dashboard_file_lab import FAMILY_SECTIONS, SECTIONS, family_file_root, inspect, resolve, entries
+from dashboard_documents import _LOCK, inspect_document
+from dashboard_file_lab import FAMILY_SECTIONS, SECTIONS, family_file_root, resolve, entries
 from dashboard_local_items import keyword_list
 from dashboard_word import changes, paragraphs
 from dashboard_word_reader import image_labels, word_reader
@@ -28,7 +28,7 @@ def family_attachments(conn, number, section):
     seen = {root}
     for member in family_members(conn, number):
         try:
-            folder, _, _ = inspect(member['id'], member['scope']=='library')
+            folder, _, _ = inspect_document(member['id'], member['scope']=='library')
         except FileNotFoundError:
             continue
         if folder in seen:
@@ -47,7 +47,7 @@ def family_inventory(conn, number):
     files = [dict(file, family=number) for file in entries(shared, shared, '', recursive=True) if not file['folder']]
     for member in family_members(conn, number):
         try:
-            root, _, original = inspect(member['id'], member['scope']=='library')
+            root, _, original = inspect_document(member['id'], member['scope']=='library')
         except FileNotFoundError:
             continue
         owner = dict(id=member['id'], scope=member['scope'], member=member['number'] or member['title'])
@@ -95,7 +95,7 @@ def save_profile(conn, body):
 
 
 def word_files(member):
-    root,_,_ = inspect(member['id'], member['scope']=='library')
+    root,_,_ = inspect_document(member['id'], member['scope']=='library')
     result=[]
     for role in ('前案','一年期定稿'):
         directory=resolve(root,role)
@@ -110,7 +110,7 @@ def word_files(member):
 
 
 def manuscript(record_id, scope, name):
-    root,_,_ = inspect(record_id,scope=='library')
+    root,_,_ = inspect_document(record_id,scope=='library')
     return paragraphs(resolve(root,name))
 
 
@@ -179,7 +179,7 @@ def handle_family(handler, method):
                         raise FileNotFoundError('专利家族不存在。')
                     root=family_file_root(q['family'],conn)
                 else:
-                    root,_,_=inspect(record_id,scope=='library')
+                    root,_,_=inspect_document(record_id,scope=='library')
                 path=resolve(root,q['path'])
                 if path.suffix.lower()!='.xlsx' or path.stat().st_size>10*1024*1024:
                     raise ValueError('表格预览支持 10 MB 以内的 XLSX。')
@@ -191,7 +191,7 @@ def handle_family(handler, method):
                 data={'paragraphs':manuscript(record_id,scope,q['path'])}
             elif (method=='GET' and op in ('word-reader','word-image','word-labels')
                   or method=='POST' and op=='word-label-box'):
-                root, _, _ = inspect(record_id, scope=='library')
+                root, _, _ = inspect_document(record_id, scope=='library')
                 document, media = word_reader(resolve(root, q['path']))
                 if op=='word-reader':
                     data=document

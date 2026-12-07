@@ -1,23 +1,19 @@
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
 
 import dashboard_config as config
 import dashboard_database as database
 import dashboard_excel as excel
-import dashboard_notifications as notifications
 
 
-class NotificationTests(unittest.TestCase):
+class ExcelRoundTripTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        self.old_paths = config.DATA_DIR, config.DB_PATH, config.NOTIFICATION_CONFIG_PATH
+        self.old_paths = config.DATA_DIR, config.DB_PATH
         config.DATA_DIR = Path(self.temporary.name)
         config.DB_PATH = config.DATA_DIR / "patents.db"
-        config.NOTIFICATION_CONFIG_PATH = config.DATA_DIR / "notification_config.json"
         database.initialize_database()
         # Tests own their fixtures; production databases intentionally start empty.
         with closing(database.connect()) as connection:
@@ -28,34 +24,8 @@ class NotificationTests(unittest.TestCase):
             connection.commit()
 
     def tearDown(self):
-        config.DATA_DIR, config.DB_PATH, config.NOTIFICATION_CONFIG_PATH = self.old_paths
+        config.DATA_DIR, config.DB_PATH = self.old_paths
         self.temporary.cleanup()
-
-    def test_webhook_validation_rejects_non_wecom_hosts(self):
-        with self.assertRaises(ValueError):
-            notifications.validate_wecom_webhook("https://example.com/cgi-bin/webhook/send?key=test")
-
-    def test_due_reminder_is_sent_once_per_stage(self):
-        with database.connect() as connection:
-            patent_id = connection.execute("SELECT id FROM patents LIMIT 1").fetchone()[0]
-            due_date = (datetime.now().date() + timedelta(days=6)).isoformat()
-            connection.execute(
-                "INSERT INTO fees(patent_id,fee_type,due_date,status) VALUES(?,?,?,'待缴费')",
-                (patent_id, "年费", due_date),
-            )
-        notifications.save_notification_config({
-            "enabled": True,
-            "scheduleTime": "09:00",
-            "webhook": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test-key",
-        })
-        messages = []
-        with patch.object(notifications, "send_wecom_markdown", side_effect=lambda _, body: messages.append(body)):
-            first = notifications.run_due_notifications()
-            second = notifications.run_due_notifications()
-        self.assertEqual(first["sent"], 1)
-        self.assertEqual(second["sent"], 0)
-        self.assertEqual(len(messages), 1)
-        self.assertIn("剩余 6 天", messages[0])
 
     def test_inventors_survive_database_and_excel_round_trip(self):
         payload = {

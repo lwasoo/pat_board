@@ -16,10 +16,28 @@ import zipfile
 from build_windows import APP_EXE, REPO, ROOT, copy_models, copy_runtime, find_runtime
 
 
+def keep_python_build_file(relative):
+    """Keep the runnable Python/PyInstaller tree and packages used by the board."""
+    parts = tuple(part.lower() for part in relative.parts)
+    if '__pycache__' in parts or relative.suffix.lower() == '.pyc':
+        return False
+    if parts[0] in {'doc', 'include', 'libs', 'scripts', 'tcl', 'tools', '.deps-sha256'}:
+        return False
+    if len(parts) == 1 and parts[0].startswith('python-') and relative.suffix.lower() == '.exe':
+        return False
+    if parts[:2] == ('lib','tkinter') or parts[:2] == ('lib','idlelib'):
+        return False
+    if parts[0] == 'dlls' and (relative.name.lower() == '_tkinter.pyd' or relative.name.lower().startswith(('tcl','tk'))):
+        return False
+    if parts[:2] == ('lib','site-packages') and len(parts) >= 3:
+        return parts[2] not in {'pymupdf','fitz'} and not parts[2].startswith(('pymupdf-', 'pymupdf.', 'fitz-'))
+    return True
+
+
 def vendor_dependencies(kit, temporary):
     vendor = REPO / '.offline-build'
     fingerprint = hashlib.sha256()
-    for name in ('build-requirements.txt', 'requirements.txt', 'setup_ocr.py', 'ocr_installer.py'):
+    for name in ('build-requirements.txt', 'requirements.txt', 'setup_ocr.py', 'build_windows.py', 'build_source_kit.py'):
         fingerprint.update((ROOT / name).read_bytes())
     requirements_hash = fingerprint.hexdigest()
     manifest_path = vendor / 'manifest.json'
@@ -32,18 +50,26 @@ def vendor_dependencies(kit, temporary):
             for path in sorted((kit / directory).rglob('*')):
                 if path.is_file() and '__pycache__' not in path.parts:
                     output.write(path, path.relative_to(kit))
-    vendor.mkdir(exist_ok=True)
-    for path in vendor.glob('dependencies.zip.*'):
-        path.unlink()
+    stage = temporary / 'vendor'
+    stage.mkdir()
     parts = []
     digest = hashlib.sha256()
     with archive.open('rb') as source:
         while data := source.read(48 * 1024 * 1024):
             digest.update(data)
             name = f'dependencies.zip.{len(parts) + 1:03d}'
-            (vendor / name).write_bytes(data)
+            (stage / name).write_bytes(data)
             parts.append({'name': name, 'sha256': hashlib.sha256(data).hexdigest()})
-    manifest_path.write_text(json.dumps({'requirementsHash': requirements_hash, 'sha256': digest.hexdigest(), 'parts': parts}, indent=2) + '\n')
+    (stage / 'manifest.json').write_text(json.dumps({'requirementsHash': requirements_hash, 'sha256': digest.hexdigest(), 'parts': parts}, indent=2) + '\n')
+    backup = temporary / 'previous-vendor'
+    if vendor.exists():
+        vendor.replace(backup)
+    try:
+        stage.replace(vendor)
+    except OSError:
+        if backup.exists():
+            backup.replace(vendor)
+        raise
 
 
 def build_source_kit(tesseract):
@@ -69,11 +95,13 @@ def build_source_kit(tesseract):
             destination = kit / filename
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
-        # Copy the full installation, including stdlib, Python DLL, headers,
-        # Tcl/Tk and installed build packages. A venv retains absolute paths.
+        # Keep a relocatable installation, including the stdlib, runtime DLLs and build packages.
+        base = Path(sys.base_prefix)
+        def ignore_unused(directory, names):
+            prefix = Path(directory).relative_to(base)
+            return [name for name in names if not keep_python_build_file(prefix/name)]
         python_home = kit / '.build-python'
-        shutil.copytree(sys.base_prefix, python_home,
-                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'Scripts'))
+        shutil.copytree(base, python_home, ignore=ignore_unused)
         app = kit / ROOT.relative_to(REPO)
         copy_runtime(engine, app / 'ocr/tesseract')
         copy_models(ROOT / 'ocr/tessdata', app / 'ocr/tessdata')

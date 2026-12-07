@@ -41,7 +41,7 @@ try {
         Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $outputExe } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 1
     }
-    $arguments = @("tools/local_patent_dashboard/build_windows.py","--family-board")
+    $arguments = @("tools/local_patent_dashboard/build_windows.py")
     if ($TesseractExe) { $arguments += @("--tesseract", $TesseractExe) }
     & $Python @arguments
     if ($LASTEXITCODE -ne 0) { throw "离线构建失败，请查看上方错误信息。" }

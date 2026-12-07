@@ -5,6 +5,8 @@ import json
 import zipfile
 import xml.etree.ElementTree as ET
 import mimetypes
+import os
+import shutil
 import sqlite3
 import sys
 import threading
@@ -53,6 +55,17 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
+
+    def file_response(self, stream, content_type, file_name, *, preview=False):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(os.fstat(stream.fileno()).st_size))
+        disposition = 'inline' if preview else 'attachment'
+        self.send_header("Content-Disposition", f"{disposition}; filename*=UTF-8''{urllib.parse.quote(file_name)}")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        shutil.copyfileobj(stream, self.wfile)
 
     def read_json(self) -> dict:
         length = int(self.headers.get("Content-Length", "0") or 0)
@@ -345,8 +358,12 @@ def main() -> None:
     try:
         server = ThreadingHTTPServer((config["host"], config["port"]), PatentHandler)
     except OSError as exc:
-        import tkinter.messagebox as messagebox
-        messagebox.showerror(APP_NAME, f"启动失败：端口 {config['port']} 已被占用。\n{exc}")
+        message = f"启动失败：无法监听端口 {config['port']}。\n{exc}"
+        if sys.platform == 'win32':
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x10)
+        else:
+            print(message, file=sys.stderr)
         return
     if config["open_browser"]:
         threading.Thread(target=lambda: (time.sleep(0.7), webbrowser.open(url)), daemon=True).start()

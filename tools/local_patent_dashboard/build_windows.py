@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 
 from dashboard_config import APP_NAME
-from dashboard_documents import ocr_command
+from dashboard_ocr import ocr_command
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
@@ -60,13 +60,12 @@ def copy_runtime(executable, target):
     return copied
 
 
-def copy_models(source, target, languages=('chi_sim','eng')):
+def copy_models(source, target):
     target.mkdir(parents=True, exist_ok=True)
-    for language in languages:
-        path = source/(language+'.traineddata')
-        if not path.is_file():
-            raise ValueError(f'缺少 {language} 模型，请先运行 setup_ocr.py。')
-        shutil.copy2(path, target/path.name)
+    path = source/'eng.traineddata'
+    if not path.is_file():
+        raise ValueError('缺少 eng.traineddata，请先运行 setup_ocr.py。')
+    shutil.copy2(path, target/path.name)
     for source_notice in source.glob('LICENSE*'):
         shutil.copy2(source_notice, target/source_notice.name)
 
@@ -81,7 +80,6 @@ set "PATENT_TESSERACT_CMD=%~dp0ocr\tesseract\tesseract.exe"
 set "PATENT_TESSDATA_DIR=%~dp0ocr\tessdata"
 set "PATH=%~dp0ocr\tesseract;%PATH%"
 if not exist "%PATENT_TESSERACT_CMD%" goto incomplete
-if not exist "%PATENT_TESSDATA_DIR%\chi_sim.traineddata" goto incomplete
 if not exist "%PATENT_TESSDATA_DIR%\eng.traineddata" goto incomplete
 "%PATENT_TESSERACT_CMD%" --version >nul 2>&1
 if errorlevel 1 goto runtime_error
@@ -110,14 +108,12 @@ exit /b 1
 
 完整解压后直接双击本目录的看板 EXE。start.bat 只是可选的依赖检查入口。
 升级时先退出旧看板，避免浏览器继续连接仍在运行的旧服务。
-整个目录包含 Python 应用、Tesseract OCR 引擎、依赖 DLL 和中英文识别模型；
+整个目录包含本机看板、PP-OCRv4、Tesseract 引擎和附图标号识别模型；
 使用电脑无需单独安装 Python 或 Tesseract，不需要手工配置环境变量。
 不要只复制单个 EXE，必须保留 ocr 文件夹。请使用 Windows 10/11 64 位。
 
 台账和上传文件保存在本目录的 data 文件夹。移动或备份时保留整个 data 目录。
-ZIP 不包含打包电脑的数据库、上传专利或通知配置。重新打包会保留既有输出目录中的 data。
-升级识别规则后，在原专利页面点“重新识别”；人工校对过的识别结果会被替换。
-OCR 结果与图号定位仍应对照原文核对。
+重新打包会保留既有输出目录中的 data。
 ''',encoding='utf-8-sig')
 
 
@@ -135,26 +131,25 @@ def validate_runtime(bundle):
     if version.returncode or not re.search(r'tesseract\s+v?5\.',output,re.I):
         raise ValueError('便携 OCR 引擎未通过启动验证，需要 Tesseract 5 及完整依赖 DLL。\n'+output[:1000])
     languages = subprocess.run([str(executable),'--tessdata-dir',str(models),'--list-langs'],cwd=bundle,env=env,capture_output=True,timeout=30,creationflags=flags)
-    if languages.returncode or not all(re.search(rb'(?m)^'+name+rb'\r?$',languages.stdout) for name in (b'chi_sim',b'eng')):
-        raise ValueError('便携 OCR 缺少可加载的中英文模型。')
-    # A version check cannot detect all missing image/OCR DLL dependencies.
-    import pymupdf
-    with pymupdf.open() as pdf:
-        page = pdf.new_page(width=350,height=100)
-        page.insert_text((20,55),'PORTABLE OCR 12345',fontsize=23)
-        png = page.get_pixmap(matrix=pymupdf.Matrix(2,2),alpha=False).tobytes('png')
-    for language in ('eng','chi_sim'):
-        result = subprocess.run([str(executable),'stdin','stdout','--tessdata-dir',str(models),'-l',language,'--psm','6'],
-            input=png,cwd=bundle,env=env,capture_output=True,timeout=60,creationflags=flags)
-        if result.returncode or b'12345' not in result.stdout:
-            raise ValueError(f'便携 OCR 的 {language} 实际识别验证未通过；不会发布不完整的包。')
+    if languages.returncode or not re.search(rb'(?m)^eng\r?$', languages.stdout):
+        raise ValueError('便携 OCR 缺少可加载的附图标号模型 eng。')
+
+    from io import BytesIO
+    from PIL import Image, ImageDraw, ImageFont
+    image = Image.new('RGB', (320,100), 'white')
+    ImageDraw.Draw(image).text((20,24), '12345', font=ImageFont.load_default(size=36), fill='black')
+    png = BytesIO()
+    image.save(png,format='PNG')
+    result = subprocess.run([str(executable),'stdin','stdout','--tessdata-dir',models,'-l','eng','--psm','6'],
+                            input=png.getvalue(),cwd=bundle,env=env,capture_output=True,timeout=60,creationflags=flags)
+    if result.returncode or b'12345' not in result.stdout:
+        raise ValueError('便携 OCR 未能识别验证图片。')
     env.pop('PATENT_TESSERACT_CMD', None)
     env.pop('PATENT_TESSDATA_DIR', None)
     env['PATH'] = str(Path(system_root)/'System32')+os.pathsep+system_root
-    application = subprocess.run([str(bundle/APP_EXE), '--check-runtime'],cwd=bundle,env=env,
-        capture_output=True,timeout=90,creationflags=flags)
-    if application.returncode:
-        raise ValueError('打包后的看板运行依赖检查失败；请检查 PyMuPDF、DLL 及识别模型。')
+    for check in ('--check-runtime','--check-drawing-model'):
+        subprocess.run([str(bundle/APP_EXE),check],cwd=bundle,env=env,
+                       capture_output=True,timeout=120,creationflags=flags,check=True)
     return output.splitlines()[0]
 
 
@@ -225,22 +220,21 @@ def build(explicit=None, output=None, *, portable_zip=False):
                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if version.returncode or not re.search(rb'tesseract\s+v?5\.', version.stdout+version.stderr, re.I):
         raise ValueError('打包需要可运行的 Tesseract 5，请先升级或修复 OCR 引擎。')
-    from setup_ocr import main as setup_models
-    setup_models(offline=True)
     target = Path(output).resolve() if output else REPO/'outputs/单机版专利看板'
     target.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.portable-build-',dir=target.parent) as temporary:
         temporary = Path(temporary)
         bundle = temporary/'bundle'
-        env = os.environ.copy()
-        env['PATENT_EXTERNAL_OCR'] = '1'
         spec = next(ROOT.glob('*.spec'))
         subprocess.run([sys.executable,'-m','PyInstaller','--noconfirm','--clean',
-            '--distpath',str(bundle),'--workpath',str(temporary/'work'),str(spec)],cwd=REPO,env=env,check=True)
+            '--distpath',str(bundle),'--workpath',str(temporary/'work'),str(spec)],cwd=REPO,check=True)
         if not (bundle/APP_EXE).is_file():
             raise ValueError('未生成看板 EXE。')
         copy_runtime(executable,bundle/'ocr/tesseract')
-        copy_models(ROOT/'ocr/tessdata',bundle/'ocr/tessdata')
+        models = ROOT/'ocr/tessdata'
+        if not (models/'eng.traineddata').is_file():
+            models = executable.parent/'tessdata'
+        copy_models(models,bundle/'ocr/tessdata')
         if portable_zip:
             write_launcher(bundle)
         # Validate after moving to a different path, including spaces and CJK.
@@ -262,42 +256,15 @@ def build(explicit=None, output=None, *, portable_zip=False):
     print(f'输出目录：{target}\n直接双击 EXE；保留 ocr 文件夹。')
 
 
-def build_family_board(explicit=None):
-    executable = find_runtime(explicit)
-    if not executable:
-        raise ValueError('未找到本机 Tesseract 5，请用 -TesseractExe 指定路径。')
-    target = REPO/'outputs/单机版专利看板'
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='.family-build-', dir=target.parent) as temporary:
-        stage = Path(temporary)
-        bundle = stage/'bundle'
-        subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
-                        '--distpath', str(bundle), '--workpath', str(stage/'work'),
-                        str(next(ROOT.glob('*.spec')))], cwd=REPO, check=True)
-        copy_runtime(executable,bundle/'ocr/tesseract')
-        models = ROOT/'ocr/tessdata'
-        if not (models/'eng.traineddata').is_file():
-            models = executable.parent/'tessdata'
-        copy_models(models,bundle/'ocr/tessdata',('eng',))
-        subprocess.run([str(bundle/APP_EXE),'--check-runtime'],check=True,timeout=90)
-        subprocess.run([str(bundle/APP_EXE),'--check-drawing-model'],check=True,timeout=120)
-        subprocess.run([str(bundle/'ocr/tesseract/tesseract.exe'), '--version'],
-                       check=True, timeout=30)
-        publish_bundle(bundle,target)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--family-board',action='store_true')
+    parser.add_argument('--family-board',action='store_true',help=argparse.SUPPRESS)
     parser.add_argument('--find-tesseract',action='store_true')
     parser.add_argument('--tesseract')
     parser.add_argument('--output')
     parser.add_argument('--portable-zip', action='store_true', help='生成含启动 BAT 的分发 ZIP')
     args = parser.parse_args()
     try:
-        if args.family_board:
-            build_family_board(args.tesseract)
-            return 0
         if args.find_tesseract:
             executable = find_runtime(args.tesseract)
             if executable:

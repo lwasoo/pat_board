@@ -79,16 +79,6 @@ CREATE TABLE IF NOT EXISTS word_label_boxes (
   x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
   PRIMARY KEY (scope, record_id, path, image_version, key)
 );
-CREATE TABLE IF NOT EXISTS reader_fulltexts (
-  item_key TEXT PRIMARY KEY,
-  payload TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS annual_targets (
-  year INTEGER PRIMARY KEY,
-  application_target INTEGER NOT NULL DEFAULT 0,
-  grant_target INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
 CREATE TABLE IF NOT EXISTS fees (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   patent_id INTEGER NOT NULL,
@@ -108,21 +98,6 @@ CREATE TABLE IF NOT EXISTS fees (
   FOREIGN KEY (patent_id) REFERENCES patents(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_fees_due_status ON fees(due_date,status);
-CREATE TABLE IF NOT EXISTS notification_deliveries (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  fee_id INTEGER NOT NULL,
-  reminder_key TEXT NOT NULL,
-  sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE(fee_id, reminder_key),
-  FOREIGN KEY (fee_id) REFERENCES fees(id) ON DELETE CASCADE
-);
-CREATE TABLE IF NOT EXISTS notification_runs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  status TEXT NOT NULL,
-  reminder_count INTEGER NOT NULL DEFAULT 0,
-  message TEXT NOT NULL DEFAULT ''
-);
 """
 
 

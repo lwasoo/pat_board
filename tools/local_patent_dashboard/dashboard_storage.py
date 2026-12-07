@@ -26,14 +26,14 @@ def documents_dir():
     return child(settings.DATA_DIR.resolve(), 'documents')
 
 
-def folder_for(conn, record_id, library, hint='', *, active=()):
+def folder_for(conn, record_id, library, hint=''):
     table = 'reading_items' if library else 'patents'
     fallback = ('文献-' if library else '台账-') + str(record_id)
     row = conn.execute(f'SELECT * FROM {table} WHERE id=?', (record_id,)).fetchone()
     if not row:
         raise FileNotFoundError('专利已删除。')
     stored = row['folder_name']
-    if stored and (stored != fallback or any(child(documents_dir(), stored) in Path(path).parents for path in active)):
+    if stored and stored != fallback:
         return child(documents_dir(), stored)
     number = row['publication_number'] or hint or ('' if library else row['application_number'])
     key = re.sub(r'[\s,]', '', number.upper()).replace('/', '-')

@@ -16,7 +16,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['pymupdf','fitz'],
+    excludes=['pymupdf','fitz','tkinter'],
     noarchive=False,
     optimize=0,
 )

@@ -18,10 +18,6 @@ DEFAULT_PORT = 8765
 
 
 
-TASK_NAME = "企业专利统计看板-临期提醒"
-
-
-
 MAX_XLSX_SIZE = 10 * 1024 * 1024
 
 
@@ -67,11 +63,4 @@ DB_PATH = DATA_DIR / "patents.db"
 
 
 
-NOTIFICATION_CONFIG_PATH = DATA_DIR / "notification_config.json"
-
-
-
 STATIC_DIR = resource_path("static")
-
-
-APP_SCRIPT = app_dir() / "local_dashboard.py"

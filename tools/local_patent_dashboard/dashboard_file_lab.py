@@ -1,6 +1,5 @@
 """Search and manage user files beside a patent's managed reading document."""
 import hashlib
-import os
 import shutil
 import tempfile
 import urllib.parse
@@ -15,6 +14,7 @@ from dashboard_database import connect, family_catalog, family_exists, family_me
 FAMILY_SECTIONS = ('公开版','授权版','年费')
 MEMBER_SECTIONS = ('一年期定稿','前案','审查','其他资料')
 SECTIONS = (*MEMBER_SECTIONS, *FAMILY_SECTIONS)
+MAX_ATTACHMENT_SIZE = 50 * 1024 * 1024
 
 
 def family_file_root(number, conn):
@@ -54,16 +54,8 @@ def entries(root, directory, search, recursive=False):
     return sorted(result, key=lambda entry: (not entry['folder'], entry['path'].casefold()))
 
 
-def inspect(record_id, library):
-    record = docs.document_record(record_id, library)
-    table = 'reading_items' if library else 'patents'
-    with closing(connect()) as conn:
-        row = conn.execute(f'SELECT title,folder_name FROM {table} WHERE id=?', (record_id,)).fetchone()
-    return storage.child(storage.documents_dir(), row['folder_name']), row['title'], record
-
-
 def listing(record_id, library, relative, search):
-    root, title, record = inspect(record_id, library)
+    root, title, record = docs.inspect_document(record_id, library)
     directory = resolve(root, relative)
     # A fee folder is virtual until the first receipt is uploaded.
     if relative not in SECTIONS and relative and not directory.is_dir():
@@ -116,7 +108,7 @@ def catalog(search, within=None):
 
 
 def stage_upload(source, size, staged):
-    if not 0 <= size <= docs.MAX_PDF_SIZE:
+    if not 0 <= size <= MAX_ATTACHMENT_SIZE:
         raise ValueError('单个附件最大 50 MB。')
     remaining = size
     while remaining:
@@ -192,7 +184,7 @@ def handle_files(handler, method):
                         response = {'items':entries(root,resolve(root,relative),search)}
                 else:
                     if family is None:
-                        root, _, record = inspect(record_id, library)
+                        root, _, record = docs.inspect_document(record_id, library)
                     else:
                         record = None
                     path = resolve(root, relative)
@@ -227,13 +219,7 @@ def handle_files(handler, method):
                         relative = relative.rpartition('/')[0]
                     response = {'path':relative}
             if download is not None:
-                handler.send_response(200)
-                handler.send_header("Content-Type", mime)
-                handler.send_header("Content-Disposition", ("inline" if action == 'preview' else "attachment")+"; filename*=UTF-8''"+urllib.parse.quote(path.name))
-                handler.send_header("Content-Length", str(os.fstat(download.fileno()).st_size))
-                handler.send_header("X-Content-Type-Options", "nosniff")
-                handler.end_headers()
-                shutil.copyfileobj(download, handler.wfile)
+                handler.file_response(download, mime, path.name, preview=action=='preview')
                 return True
         handler.json_response(response)
     except (BrokenPipeError, ConnectionResetError):

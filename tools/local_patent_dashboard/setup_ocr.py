@@ -1,13 +1,10 @@
-"""Download pinned official Chinese/English Tesseract models with SHA-256 checks."""
+"""Download pinned official English model for the Tesseract drawing-label fallback with SHA-256 checks."""
 import hashlib
 import shutil
 import urllib.request
 from pathlib import Path
 
 MODELS = {
-    # Use the higher-accuracy Chinese LSTM model; English also covers drawing digits.
-    'chi_sim': ('tessdata_best', 'e12c65a915945e4c28e237a9b52bc4a8f39a0cec',
-                '4fef2d1306c8e87616d4d3e4c6c67faf5d44be3342290cf8f2f0f6e3aa7e735b'),
     'eng': ('tessdata_fast', '87416418657359cb625c412a48b6e1d6d41c29bd',
             '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'),
 }

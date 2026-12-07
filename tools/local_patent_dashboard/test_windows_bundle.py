@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import build_windows as bundle
+from build_source_kit import keep_python_build_file
 import dashboard_server as server
 
 
@@ -26,8 +27,7 @@ class WindowsBundleTests(unittest.TestCase):
         (root/'ocr/tesseract/tesseract.exe').write_bytes(b'engine')
         (root/'ocr/tesseract/lept.dll').write_bytes(b'dll')
         (root/'ocr/tessdata').mkdir()
-        for language in ['chi_sim','eng']:
-            (root/'ocr/tessdata'/f'{language}.traineddata').write_bytes(b'model')
+        (root/'ocr/tessdata/eng.traineddata').write_bytes(b'model')
         return root
 
     def test_copy_engine_dlls_and_licenses_without_private_files(self):
@@ -47,9 +47,21 @@ class WindowsBundleTests(unittest.TestCase):
 
     def test_missing_model_is_rejected(self):
         source=self.root/'models';source.mkdir()
-        (source/'eng.traineddata').write_bytes(b'eng')
-        with self.assertRaisesRegex(ValueError,'chi_sim'):
+        with self.assertRaisesRegex(ValueError,'eng.traineddata'):
             bundle.copy_models(source,self.root/'target')
+        (source/'eng.traineddata').write_bytes(b'label model')
+        (source/'chi_sim.traineddata').write_bytes(b'old PDF model')
+        bundle.copy_models(source,self.root/'target')
+        self.assertEqual([p.name for p in (self.root/'target').iterdir()], ['eng.traineddata'])
+
+    def test_offline_source_kit_keeps_build_and_drawing_runtime(self):
+        kept = ('python.exe', 'python311.dll', 'DLLs/_sqlite3.pyd', 'Lib/zipfile.py',
+                'Lib/site-packages/PyInstaller/__init__.py', 'Lib/site-packages/rapidocr_onnxruntime/models/rec.onnx')
+        removed = ('python-3.11.9-amd64.exe', 'Doc/python.chm', 'tcl/tcl8.6', 'DLLs/_tkinter.pyd',
+                   'Lib/site-packages/PyMuPDF-1.26.0.dist-info', 'Lib/site-packages/pymupdf', 'Lib/site-packages/fitz')
+        for path in kept+removed:
+            with self.subTest(path=path):
+                self.assertEqual(keep_python_build_file(Path(path)), path in kept)
 
     def test_zip_whitelist_and_publish_preserve_existing_data(self):
         stage=self.fixture_bundle()
@@ -95,17 +107,17 @@ class WindowsBundleTests(unittest.TestCase):
         self.assertTrue((pending/'new.zip').is_file())
         self.assertFalse((pending/'data').exists())
 
-    def test_relocated_validation_runs_both_models_and_packaged_app(self):
+    def test_relocated_validation_runs_tesseract_and_packaged_app(self):
         stage=self.fixture_bundle('移动后的 portable bundle')
         calls=[]
         def run(args,**kwargs):
             calls.append((args,kwargs))
             self.assertEqual(kwargs['cwd'],stage)
-            if '--check-runtime' not in args:
+            if '--check-runtime' not in args and '--check-drawing-model' not in args:
                 self.assertIn(str(stage/'ocr/tesseract'),kwargs['env']['PATH'])
             if '--version' in args:return subprocess.CompletedProcess(args,0,b'tesseract v5.5.0\n',b'')
-            if '--list-langs' in args:return subprocess.CompletedProcess(args,0,b'List of available languages (2):\nchi_sim\neng\n',b'')
-            if '--check-runtime' in args:
+            if '--list-langs' in args:return subprocess.CompletedProcess(args,0,b'List of available languages (1):\neng\n',b'')
+            if '--check-runtime' in args or '--check-drawing-model' in args:
                 self.assertNotIn('PATENT_TESSERACT_CMD',kwargs['env'])
                 self.assertNotIn('PATENT_TESSDATA_DIR',kwargs['env'])
                 return subprocess.CompletedProcess(args,0,b'',b'')
@@ -114,7 +126,7 @@ class WindowsBundleTests(unittest.TestCase):
         with patch.object(bundle.subprocess,'run',side_effect=run):
             self.assertIn('5.5.0',bundle.validate_runtime(stage))
         self.assertEqual(len(calls),5)
-        self.assertEqual({c[0][c[0].index('-l')+1] for c in calls if '-l' in c[0]},{'chi_sim','eng'})
+        self.assertEqual({c[0][c[0].index('-l')+1] for c in calls if '-l' in c[0]},{'eng'})
 
     def test_nonworking_engine_is_not_accepted(self):
         stage=self.fixture_bundle()

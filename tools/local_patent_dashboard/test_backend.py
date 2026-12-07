@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 import dashboard_config as config
 from dashboard_database import connect, initialize_database
-from dashboard_notifications import scheduled_command
 from dashboard_server import PatentHandler, ThreadingHTTPServer
 
 
@@ -24,7 +23,6 @@ class BackendTests(unittest.TestCase):
         directory = Path(self.temporary.name)
         self.paths = patch.multiple(
             config, DATA_DIR=directory, DB_PATH=directory / 'patents.db',
-            NOTIFICATION_CONFIG_PATH=directory / 'notification_config.json',
         )
         self.paths.start()
         self.addCleanup(self.paths.stop)
@@ -94,9 +92,6 @@ class BackendTests(unittest.TestCase):
         with closing(connect()) as connection:
             self.assertEqual(connection.execute('SELECT title FROM patents').fetchone()[0], '持久化测试')
             self.assertEqual(connection.execute('PRAGMA foreign_keys').fetchone()[0], 1)
-        # Source-mode scheduled tasks must still execute the original entry point.
-        self.assertIn(str(config.APP_SCRIPT), scheduled_command())
-        self.assertEqual(config.APP_SCRIPT.name, 'local_dashboard.py')
 
     def test_invalid_patent_rolls_back(self):
         with self.assertRaises(urllib.error.HTTPError) as error:

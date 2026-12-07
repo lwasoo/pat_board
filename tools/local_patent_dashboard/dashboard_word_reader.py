@@ -8,7 +8,7 @@ import subprocess
 import threading
 import unicodedata
 
-from dashboard_documents import ocr_command, run_tesseract
+from dashboard_ocr import ocr_command, run_tesseract
 from dashboard_drawing_model import drawing_text
 from dashboard_patent_text import CLAIM_HEADING, parse_claims, part_references
 from dashboard_word import read_word
@@ -276,7 +276,7 @@ def image_labels(image):
         # A source install can still use its existing local Tesseract engine.
         primary = []
         notice = '本机 PP-OCRv4 模型未能运行。'
-    command = tuple(ocr_command(('eng',)))
+    command = tuple(ocr_command())
     if not command:
         return {'labels':primary,'notice':notice}
     try:
