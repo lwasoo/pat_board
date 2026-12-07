@@ -13,11 +13,11 @@ const state = {
   deleteId: null,
 };
 const meta = {
-  overview: ["专利统计总览", "核心指标、专利族与临期缴费提醒。"],
+  overview: ["专利统计总览", "查看申请趋势、专利族和缴费概况。"],
   families: ["专利族管理", "同一技术主题或同族申请集中展示。"],
   ledger: ["专利台账", "Excel 批量导入、手动维护并按需批量导出。"],
   statistics: ["统计分析", "月度、季度、年度统计统一查看。"],
-  fees: ["缴费管理", "管理年费和其他费用，自动提示临期及逾期。"],
+  fees: ["缴费管理", "查看缴费期限、登记缴费及管理费用记录。"],
 };
 const esc = (v = "") =>
   String(v).replace(
@@ -117,10 +117,7 @@ function renderOverview() {
   const openFees = state.fees.filter(
     (f) => f.dueDate && !["已缴费", "无需缴费", "费用记录"].includes(f.status),
   );
-  const overdue = openFees.filter((f) => daysUntil(f.dueDate) < 0),
-    soon = openFees.filter(
-      (f) => daysUntil(f.dueDate) >= 0 && daysUntil(f.dueDate) <= 90,
-    );
+  const overdue = openFees.filter((f) => feeStatus(f)[0] === "已逾期");
   $("metrics").innerHTML = [
     ["本年度申请", current.length, `${year} 年`],
     [
@@ -142,19 +139,6 @@ function renderOverview() {
         `<article class="metric"><span class="label">${x[0]}</span><strong>${x[1]}</strong><small>${x[2]}</small></article>`,
     )
     .join("");
-  const alerts = [...overdue, ...soon].sort((a, b) =>
-    a.dueDate.localeCompare(b.dueDate),
-  );
-  $("deadlineAlerts").innerHTML = alerts.length
-    ? `<div class="alert-list">${alerts
-        .slice(0, 8)
-        .map((f) => {
-          const d = daysUntil(f.dueDate),
-            late = d < 0;
-          return `<div class="alert-item ${late ? "overdue" : ""}"><span><b>${esc(f.patentTitle)}</b> · ${esc(f.feeType)}</span><span>${esc(f.dueDate)} · ${late ? `逾期 ${-d} 天` : `剩余 ${d} 天`}</span></div>`;
-        })
-        .join("")}</div>`
-    : `<div class="empty">未来 90 天没有待缴事项</div>`;
   const qs = [1, 2, 3, 4].map(
       (q) => current.filter((p) => quarter(p.applicationDate) === q).length,
     ),
@@ -407,7 +391,6 @@ function feeStatus(f) {
   if (!f.dueDate) return [f.status, ""];
   const d = daysUntil(f.dueDate);
   if (f.status === "待缴费" && d < 0) return ["已逾期", "fee-overdue"];
-  if (f.status === "待缴费" && d <= 90) return [f.status, "fee-soon"];
   return [f.status, ""];
 }
 function filteredFees() {
@@ -442,7 +425,7 @@ function updateFeeSelectionHint() {
 function feeGroupStatus(items) {
   const states = items.map((f) => feeStatus(f)[0]);
   if (states.includes("已逾期")) return ["已逾期", "fee-overdue"];
-  if (states.includes("待缴费")) return ["有待缴", "fee-soon"];
+  if (states.includes("待缴费")) return ["有待缴", "fee-pending"];
   if (states.every((s) => s === "已缴费")) return ["已缴费", ""];
   return ["费用记录", ""];
 }

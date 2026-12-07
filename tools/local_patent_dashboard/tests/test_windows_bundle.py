@@ -153,6 +153,14 @@ class WindowsBundleTests(unittest.TestCase):
                     database.assert_not_called()
                     http.assert_not_called()
 
+    def test_retired_reminder_command_does_not_start_service(self):
+        with (patch.object(app.sys, 'argv', ['app', '--check-reminders']),
+              patch.object(app.sys, 'stderr'), patch.object(app, 'LocalServer') as server):
+            with self.assertRaises(SystemExit) as result:
+                app.main()
+            self.assertEqual(result.exception.code, 2)
+            server.assert_not_called()
+
     def test_same_port_cannot_open_a_different_dashboard_database(self):
         server = app.LocalServer(('127.0.0.1', 0), app.PatentHandler)
         self.addCleanup(server.server_close)

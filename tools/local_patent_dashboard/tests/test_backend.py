@@ -69,7 +69,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(self.request('/api/patents')['patents'], [])
         self.assertEqual(self.request('/api/fees')['fees'], [])
 
-    def test_assets_workbooks_and_notification_status(self):
+    def test_assets_workbooks_and_retired_api(self):
         for page in ['/', '/index.html', '/reader.html', '/files.html']:
             with urllib.request.urlopen(self.base + page, timeout=5) as response:
                 self.assertEqual(response.headers.get_content_type(), 'text/html')
@@ -91,7 +91,9 @@ class BackendTests(unittest.TestCase):
                     self.assertIn('xl/workbook.xml', workbook.namelist())
         with self.assertRaises(urllib.error.HTTPError) as response:
             self.request('/api/notifications')
-        self.assertEqual(response.exception.code, 410)
+        self.assertEqual(response.exception.code, 404)
+        with response.exception as error:
+            self.assertEqual(error.headers.get_content_type(), 'application/json')
 
     def test_database_reinitialization_preserves_data(self):
         self.request('/api/patents', 'POST', {

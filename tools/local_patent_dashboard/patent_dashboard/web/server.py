@@ -81,10 +81,11 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
         if route.path == "/health":
             return self.json_response({"ok": True, "mode": "local", "database": settings.DB_PATH.name,
                                        "instance": getattr(self.server, "instance_key", None)})
-        if route.path.startswith("/api/notifications"):
-            return self.json_response({"error": "离线版已停用推送。"}, 410)
-        if not ledger.read_ledger(self, route):
-            self.send_static(route.path)
+        if ledger.read_ledger(self, route):
+            return
+        if route.path.startswith("/api/"):
+            return self.json_response({"error": "接口不存在。"}, 404)
+        self.send_static(route.path)
 
     def do_POST(self):
         if self.dispatch_document_routes("POST"):

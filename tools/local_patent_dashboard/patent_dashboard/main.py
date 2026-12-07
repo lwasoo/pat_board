@@ -1,4 +1,5 @@
 """Start the dashboard or run the checks used by the offline Windows bundle."""
+import argparse
 import json
 import socket
 from pathlib import Path
@@ -72,12 +73,15 @@ def check_runtime() -> bool:
 
 
 def main() -> None:
-    if "--check-drawing-model" in sys.argv:
+    parser = argparse.ArgumentParser(description=APP_NAME)
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--check-drawing-model", action="store_true")
+    checks.add_argument("--check-runtime", action="store_true")
+    args = parser.parse_args()
+    if args.check_drawing_model:
         raise SystemExit(0 if check_drawing_model() else 1)
-    if "--check-runtime" in sys.argv:
+    if args.check_runtime:
         raise SystemExit(0 if check_runtime() else 1)
-    if "--check-reminders" in sys.argv:
-        return
     config = load_config()
     url = server_url(config)
     instance = settings.instance_key()
