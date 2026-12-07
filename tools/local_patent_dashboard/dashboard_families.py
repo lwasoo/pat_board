@@ -8,29 +8,11 @@ from xml.etree.ElementTree import ParseError
 from dashboard_excel import xlsx_matrices
 from contextlib import closing
 
-from dashboard_database import connect, family_exists, family_members, upsert_patent
+from dashboard_database import connect, family_catalog as catalog, family_exists, family_members, upsert_patent
 from dashboard_file_lab import FAMILY_SECTIONS, family_file_root, inspect, resolve, entries
 from dashboard_local_items import keyword_list
 from dashboard_word import changes, paragraphs
 from dashboard_word_reader import image_labels, word_reader
-
-
-def catalog(conn):
-    families = {}
-    for member in family_members(conn):
-        key = member['family']
-        family = families.setdefault(key,dict(number=key,name=member['familyName'] or member['title'],
-                                              filed='',inventors='',tags='',members=[]))
-        family['members'].append(member)
-        if not family['filed']:
-            family['filed'] = member['filed']
-        names = list(dict.fromkeys((family['inventors']+' '+(member['inventors'] or '')).split()))
-        family['inventors'] = ' '.join(names)
-    for row in conn.execute('SELECT * FROM family_profiles'):
-        family = families.setdefault(row['number'],{'members':[]})
-        for key in row.keys():
-            family[key] = row[key] or family.get(key,'')
-    return sorted(families.values(),key=lambda f:(f['filed'],f['number']),reverse=True)
 
 
 def family_attachments(conn, number, section):

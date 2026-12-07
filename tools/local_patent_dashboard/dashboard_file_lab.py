@@ -9,7 +9,7 @@ from contextlib import ExitStack, closing
 import dashboard_config as settings
 import dashboard_documents as docs
 import dashboard_storage as storage
-from dashboard_database import connect, family_exists
+from dashboard_database import connect, family_catalog, family_exists
 
 
 FAMILY_SECTIONS = ('公开版','授权版','年费')
@@ -73,7 +73,7 @@ def listing(record_id, library, relative, search):
 
 
 def catalog(search):
-    """Search names across patents, including files added outside the app."""
+    """Search both family and member folders, including files added outside the app."""
     items = []
     needle = search.casefold()
     with closing(connect()) as conn:
@@ -90,7 +90,18 @@ def catalog(search):
                     root = storage.child(storage.documents_dir(), folder)
                     for entry in entries(root, root, search):
                         items.append({**record, **entry})
-    return {'items':items}
+        families = family_catalog(conn)
+        if search:
+            for family in families:
+                number = family['number']
+                record = {'family':number, 'number':number, 'title':family['name']}
+                if any(needle in family[key].casefold() for key in ('number', 'name', 'tags')):
+                    items.append({**record, 'path':'', 'name':family['name']})
+                root = family_file_root(number)
+                for directory in FAMILY_SECTIONS:
+                    for entry in entries(root, resolve(root, directory), search):
+                        items.append({**record, **entry})
+    return {'items':items, 'families':families if not search else []}
 
 
 def stage_upload(source, size, staged):
@@ -141,7 +152,8 @@ def handle_files(handler, method):
         action = query.get('action', '')
         section = relative.partition('/')[0]
         if family is not None:
-            if section not in FAMILY_SECTIONS or action not in ('preview','download','upload',''):
+            family_home = not relative and method == 'GET' and not action
+            if not family_home and (section not in FAMILY_SECTIONS or action not in ('preview','download','upload','')):
                 raise ValueError('请选择有效的家族资料类别。')
             if method=='DELETE' and relative==section:
                 raise ValueError('请选择要删除的家族文件。')
@@ -162,6 +174,8 @@ def handle_files(handler, method):
                     search = query.get('q', '').strip()
                     if family is None:
                         response = listing(record_id, library, relative, search)
+                    elif family_home:
+                        response = {'items':[{'folder':True, 'path':name, 'name':name} for name in FAMILY_SECTIONS]}
                     else:
                         response = {'items':entries(root,resolve(root,relative),search)}
                 else:

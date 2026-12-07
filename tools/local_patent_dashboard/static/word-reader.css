@@ -14,6 +14,7 @@
 .word-reader [hidden]{display:none}
 @media(max-width:760px){.word-reader:not(.pane):not(.window):not(.single) #workspace{grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 1fr;gap:8px}.word-reader #divider{display:none}.word-reader .heading h1{font-size:20px}.word-reader .panel{padding:12px}}
 .word-sections{gap:4px;margin:10px 0 16px;border-bottom:1px solid #d8e1de}
+.word-reader .panel:not(.drawing-panel) .word-sections{position:sticky;top:0;z-index:2;background:white}
 .word-sections button{border:0;border-radius:5px 5px 0 0;padding:6px 11px}
 .claim-filters{gap:6px;margin-bottom:12px}
 .claim-filters button{font-size:13px;padding:4px 8px}

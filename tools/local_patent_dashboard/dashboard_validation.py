@@ -11,7 +11,7 @@ def clean_text(value, default="") -> str:
 
 
 def optional_int(value):
-    text = clean_text(value)
+    text = "0" if value == 0 else clean_text(value)
     if not text:
         return None
     try:

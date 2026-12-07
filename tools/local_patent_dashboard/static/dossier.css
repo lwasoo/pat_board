@@ -14,3 +14,7 @@ dialog.wide{width:min(1040px,96%)}.assignment{display:grid;grid-template-columns
 .family-preview h3{margin:4px 0 6px;overflow-wrap:anywhere}
 .family-preview .preview{margin-top:8px}
 @media(max-width:760px){.family-files{grid-template-columns:1fr}.family-file-list{max-height:28vh;border-right:0;border-bottom:1px solid #d8e1de}}
+.archive-result{grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:.88rem;color:var(--muted,#555)}
+.archive-result:has(span:empty){display:none}
+.archive-result button{padding:3px 8px}
+dialog.wide{max-height:90vh;overflow:auto}

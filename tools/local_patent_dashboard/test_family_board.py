@@ -15,6 +15,7 @@ from xml.sax.saxutils import escape
 
 import dashboard_config as cfg
 from dashboard_database import initialize_database
+from dashboard_excel import build_xlsx
 from dashboard_server import PatentHandler, ThreadingHTTPServer
 from dashboard_word import A, R, W
 
@@ -79,12 +80,40 @@ class FamilyBoardTests(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
-    def req(self,route,body=None,**params):
+    def req(self,route,body=None,*,headers=None,**params):
         if isinstance(body,dict):
             body=json.dumps(body).encode()
         url=f'http://127.0.0.1:{self.server.server_port}'+route+'?'+urllib.parse.urlencode(params)
-        with urllib.request.urlopen(url,data=body) as r:
+        request=urllib.request.Request(url,data=body,headers=headers or {})
+        with urllib.request.urlopen(request) as r:
             return json.load(r) if 'json' in r.headers['Content-Type'] else r.read()
+
+    def test_excel_preview_preserves_fields_and_reports_original_rows(self):
+        route='/api/patents/excel'
+        self.req('/api/patents',dict(applicationNumber='CN100',title='原名',familyNumber='25',
+                                     publicationNumber='CN200A',claimCount=0))
+        workbook=build_xlsx([dict(applicationNumber='CN100',title='新名'),{},dict(title='漏填申请号')],[])
+        preview=self.req(route,workbook,preview=1)
+        self.assertEqual((preview['added'],preview['updated']), (0,1))
+        self.assertEqual(preview['items'][0]['changes'],[dict(field='专利名称',before='原名',after='新名')])
+        self.assertEqual(preview['skipped'][0]['location'],'专利台账 · 第 4 行')
+        self.assertEqual(self.req('/api/patents')['patents'][0]['title'],'原名')
+
+        self.req('/api/patents',dict(applicationNumber='CN100',title='人工改名',familyNumber='25',
+                                     publicationNumber='CN200A',claimCount=0))
+        with self.assertRaises(urllib.error.HTTPError) as stale:
+            self.req(route,workbook,headers={'X-Import-Preview':preview['token']})
+        self.assertEqual(stale.exception.code,409)
+        preview=self.req(route,workbook,preview=1)
+        result=self.req(route,workbook,headers={'X-Import-Preview':preview['token']})
+        self.assertEqual((result['updated'],len(result['skipped'])),(1,1))
+        row=self.req('/api/patents')['patents'][0]
+        self.assertEqual((row['title'],row['familyNumber'],row['publicationNumber'],row['claimCount']),
+                         ('新名','25','CN200A',0))
+
+        moving=build_xlsx([dict(applicationNumber='CN100',familyNumber='26')],[])
+        changes=self.req(route,moving,preview=1)['items'][0]['changes']
+        self.assertIn(dict(field='专利族编号',before='25',after='26'),changes)
 
     def test_cross_member_comparison_and_pdf_preview(self):
         family='/api/family'
@@ -186,6 +215,9 @@ class FamilyBoardTests(unittest.TestCase):
         self.assertEqual(assets[0]['family'],'25')
         self.assertEqual((assets[1]['member'],assets[1]['path']),('US200','公开版/旧档/legacy.pdf'))
         self.assertEqual(self.req(files,family='25',path='公开版/shared.pdf',action='preview'),pdf)
+        search=self.req(files,action='catalog',q='shared.pdf')['items']
+        self.assertEqual([(f['family'],f['path']) for f in search],[('25','公开版/shared.pdf')])
+        self.assertEqual([f['name'] for f in self.req(files,family='25')['items']],['公开版','授权版','年费'])
         with self.assertRaises(urllib.error.HTTPError):
             self.req(files,family='26',path='公开版/shared.pdf',action='preview')
 

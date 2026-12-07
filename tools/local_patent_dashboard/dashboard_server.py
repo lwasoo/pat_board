@@ -18,9 +18,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import dashboard_config as settings
 from dashboard_config import APP_NAME, MAX_XLSX_SIZE, load_config
 from dashboard_database import (
-    SELECT_SQL, connect, initialize_database, upsert_patent, upsert_imported_fee,
+    SELECT_SQL, connect, initialize_database, upsert_patent,
 )
-from dashboard_excel import build_xlsx, parse_import_xlsx
+from dashboard_excel import build_xlsx
+from dashboard_excel_import import import_workbook
 from dashboard_validation import clean_text, normalized_patent
 from dashboard_families import handle_family
 from dashboard_file_lab import handle_files
@@ -140,38 +141,11 @@ class PatentHandler(ReaderRoutes, DocumentRoutes, BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length", "0") or 0)
                 if length <= 0 or length > MAX_XLSX_SIZE:
                     raise ValueError("Excel 文件为空或超过 10 MB。")
-                rows, fee_rows = parse_import_xlsx(self.rfile.read(length))
-                if not rows and not fee_rows:
-                    raise ValueError("未在专利或费用工作表中找到可导入的数据。")
-                if len(rows) > 5000:
-                    raise ValueError("单次最多导入 5000 条专利记录。")
-                if len(fee_rows) > 20000:
-                    raise ValueError("单次最多导入 20000 条费用记录。")
-                checked = []
-                errors = []
-                for index, row in enumerate(rows, 2):
-                    try:
-                        checked.append(normalized_patent(row))
-                    except ValueError as exc:
-                        errors.append(f"第 {index} 行：{exc}")
-                if errors:
-                    return self.json_response({"error": "；".join(errors[:10]), "errorCount": len(errors)}, 400)
-                saved = []
-                imported_fees = 0; skipped_fees = 0
-                with connect() as conn:
-                    for row in checked:
-                        patent_id = upsert_patent(conn, row, "excel")
-                        saved.append({"id": patent_id, "applicationNumber": row["applicationNumber"]})
-                    for fee in fee_rows:
-                        patent = conn.execute("SELECT id FROM patents WHERE application_number=?",
-                                              (clean_text(fee.get("applicationNumber")),)).fetchone()
-                        if not patent:
-                            skipped_fees += 1
-                            continue
-                        upsert_imported_fee(conn, int(patent[0]), fee)
-                        imported_fees += 1
-                return self.json_response({"imported": len(saved), "feeImported": imported_fees,
-                                           "feeSkipped": skipped_fees, "patents": saved})
+                data = self.rfile.read(length)
+                query = urllib.parse.parse_qs(route.query)
+                result, status = import_workbook(data, preview=query.get('preview') == ['1'],
+                                                 confirmed=self.headers.get('X-Import-Preview'))
+                return self.json_response(result, status)
             if route.path == "/api/patents":
                 payload = self.read_json()
                 with connect() as conn:

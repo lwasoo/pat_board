@@ -5,7 +5,11 @@ const qs=object=>new URLSearchParams(object).toString();
 async function json(url,options={}) {
   const response=await fetch(url,options);
   const result=await response.json();
-  if(!response.ok)throw new Error(result.error || '请求失败');
+  if(!response.ok){
+    const error=new Error(result.error || '请求失败');
+    error.status=response.status;
+    throw error;
+  }
   return result;
 }
 const bodyOptions=(data,method='POST')=>({method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -16,7 +20,14 @@ function editForm(title,fields,save){
   el('fields').replaceChildren();
   for(const [key,label,value,type='text',required=false,locked=false] of fields){
     const wrap=document.createElement('label');wrap.textContent=label;
-    const input=document.createElement('input');input.name=key;input.type=type;input.value=value??'';input.required=required;input.readOnly=locked;
+    const input=document.createElement(Array.isArray(type)?'select':'input');
+    if(Array.isArray(type)){
+      for(const [optionValue,optionLabel] of type)input.add(new Option(optionLabel,optionValue));
+    }else{
+      input.type=type;input.readOnly=locked;
+      if(type==='number'){input.min='0';input.step='any';}
+    }
+    input.name=key;input.value=value??'';input.required=required;
     wrap.append(input);el('fields').append(wrap);
   }
   el('cancel').onclick=()=>el('editor').close();

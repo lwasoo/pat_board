@@ -4,12 +4,14 @@ const wordSections=['权利要求','说明书','附图'];
 let wordSection=wordSections.includes(params.get('section'))?params.get('section'):'权利要求';
 let wordView=null;
 const wordCache=new Map();
+const wordPositions=new Map();
 const sameWord=(a,b)=>!!a && !!b && a.scope===b.scope && a.id===b.id && a.path===b.path;
+const wordKey=file=>JSON.stringify([file.scope,file.id,file.path]);
 function wordURL(action,file,extra={}){
   return endpoint(action,{scope:file.scope,id:file.id,path:file.path,...extra});
 }
 function cachedWord(file){
-  const key=JSON.stringify([file.scope,file.id,file.path]);
+  const key=wordKey(file);
   if(!wordCache.has(key)){
     wordCache.set(key,json(wordURL('word-reader',file)).catch(error=>{
       wordCache.delete(key);throw error;
@@ -29,15 +31,29 @@ async function manuscriptView(file,ticket){
     for(const [,kind,key] of p.segments)if(kind==='part')dataParts.add(key);
   }
   const hasDrawingMedia=data.figures.some(f=>f.images.length);
-  wordView={file,data,tabs,body,dataParts,hasDrawingMedia,figure:0,zoom:1,filter:'all',version:0,linkVersion:0,labels:new Map()};
+  const key=wordKey(file);
+  if(!wordPositions.has(key))wordPositions.set(key,new Map());
+  const positions=wordPositions.get(key);
+  const drawing=positions.get('附图');
+  wordView={file,data,tabs,body,dataParts,hasDrawingMedia,positions,
+    figure:drawing?.figure??0,zoom:drawing?.zoom??1,filter:positions.get('权利要求')?.filter??'all',
+    version:0,linkVersion:0,labels:new Map()};
   showWordSection(wordSection);
+}
+function saveWordPosition(view){
+  if(!view?.section)return;
+  const scroll=view.drawing?.scroll || view.body.closest('.panel');
+  view.positions.set(view.section,{top:scroll.scrollTop,left:scroll.scrollLeft,
+    filter:view.filter,figure:view.figure,zoom:view.zoom});
 }
 function showWordSection(section){
   const view=wordView;
   if(!view)return;
+  saveWordPosition(view);
   view.version++;
   view.drawing?.observer.disconnect();
   view.drawing=null;
+  view.section=section;
   wordSection=section;
   const url=new URL(location.href);
   url.searchParams.set('section',section);
@@ -54,8 +70,11 @@ function showWordSection(section){
   else drawingView(view);
   const panel=view.body.closest('.panel');
   panel.classList.toggle('drawing-panel',section==='附图' && !!view.drawing);
-  panel.scrollTop=0;
-  if(view.drawing)goToFigure(view,view.figure);
+  const position=view.positions.get(section);
+  const scroll=view.drawing?.scroll || panel;
+  scroll.scrollTop=position?.top??0;
+  scroll.scrollLeft=position?.left??0;
+  if(view.drawing)updateFigureSelection(view,Math.min(view.figure,view.data.figures.length-1));
 }
 function textParagraph(view,p){
   const line=node('p','','word-paragraph');
@@ -130,7 +149,11 @@ function descriptionView(view){
 function locate(target){
   if(!target)return;
   const panel=target.closest('.drawing-scroll,.panel');
-  if(panel)panel.scrollTop+=target.getBoundingClientRect().top-panel.getBoundingClientRect().top-10;
+  if(panel){
+    const tabs=panel.querySelector('.word-sections');
+    const offset=tabs?.offsetHeight??0;
+    panel.scrollTop+=target.getBoundingClientRect().top-panel.getBoundingClientRect().top-offset-10;
+  }
   if(panel?.classList.contains('drawing-scroll')){
     const targetBox=target.getBoundingClientRect(), panelBox=panel.getBoundingClientRect();
     if(targetBox.left<panelBox.left || targetBox.right>panelBox.right){
@@ -176,7 +199,7 @@ function drawingView(view){
   const next=command(tools,'下一图',()=>goToFigure(view,view.figure+1));
   select.onchange=()=>goToFigure(view,Number(select.value));
   const out=command(tools,'−',()=>zoomDrawing(view,view.zoom/1.2));out.setAttribute('aria-label','缩小附图');
-  const reset=command(tools,'100%',()=>zoomDrawing(view,1));reset.setAttribute('aria-label','复位附图缩放');
+  const reset=command(tools,Math.round(view.zoom*100)+'%',()=>zoomDrawing(view,1));reset.setAttribute('aria-label','复位附图缩放');
   const increase=command(tools,'+',()=>zoomDrawing(view,view.zoom*1.2));increase.setAttribute('aria-label','放大附图');
   const mark=command(tools,'在图中框选',()=>startDrawingBox(view));
   mark.hidden=true;

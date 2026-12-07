@@ -84,11 +84,17 @@ el('batch').onchange=event=>{
     let role='';
     if(isWord)role=dates.length>=3?'一年期定稿':dates.length?'前案':'';
     if(/\.pdf$/i.test(name)){
-      if(/(?:CN|US)\s*\d+\s*A\d?\b/i.test(name))role='公开版';
-      else if(/(?:CN|US)\s*\d+\s*[BU]\d?\b/i.test(name))role='授权版';
-      else if(/通知|审查|restriction|election|office.action/i.test(name))role='审查';
-      else if(/缴费|年费|receipt/i.test(name))role='年费';
+      const receipt=/缴费|年费|receipt/i.test(name);
+      const office=/审查|restriction|election|office[._ -]?action|(?:^|[_. -])OA(?:[_. -]|$)/i.test(name)
+        || (!receipt && /通知/.test(name));
+      if(office && !receipt)role='审查';
+      else if(receipt && !office)role='年费';
+      else if(!office && !receipt){
+        if(/(?:CN|US|EP|WO|IN)\s*\d+\s*A\d?(?![a-z0-9])/i.test(name))role='公开版';
+        else if(/(?:CN|US|EP|IN)\s*\d+\s*[BU]\d?(?![a-z0-9])/i.test(name))role='授权版';
+      }
     }
+    if(/\.xlsx?$/i.test(name) && /缴费|年费|annuit/i.test(name))role='年费';
     const row=document.createElement('div');row.className='assignment';
     const label=document.createElement('span');label.textContent=name;
     const member=document.createElement('select');member.setAttribute('aria-label',name+' 所属专利');member.add(new Option('选择专利',''));
@@ -100,34 +106,69 @@ el('batch').onchange=event=>{
       member.hidden=member.disabled=shared;
       row.classList.toggle('family-assignment',shared);
     }
-    category.onchange=assignOwner;assignOwner();
-    row.append(label,member,category);assignments.append(row);
-    return {file,member,category,row};
+    const result=document.createElement('div');result.className='archive-result';
+    const status=document.createElement('span');
+    const rename=document.createElement('button');rename.textContent='改名';rename.hidden=true;
+    const job={file,member,category,row,label,status,rename,name,done:false,conflict:false};
+    const clearResult=()=>{
+      job.conflict=false;status.textContent='';rename.hidden=true;
+      el('store').disabled=false;
+    };
+    const edited=()=>{assignOwner();clearResult();};
+    category.onchange=member.onchange=edited;
+    rename.onclick=()=>{
+      const value=prompt('以新文件名归档，请保留扩展名',job.name);
+      if(!value?.trim() || value.trim()===job.name)return;
+      job.name=value.trim();label.textContent=job.name;clearResult();
+    };
+    assignOwner();
+    result.append(status,rename);
+    row.append(label,member,category,result);assignments.append(row);
+    return job;
   });
   openArchive();
   el('store').disabled=false;
   el('store').onclick=async()=>{
     let count=0;
     el('store').disabled=el('dismiss').disabled=el('chooseArchiveFiles').disabled=true;
+    el('archiveStatus').textContent='正在归档…';
+    for(const job of jobs){
+      job.category.disabled=job.member.disabled=job.rename.disabled=true;
+    }
     try{
-      for(const j of jobs){
-        const path=j.category.value;
+      for(const job of jobs){
+        if(job.done || job.conflict)continue;
+        const path=job.category.value;
         const shared=familyFolders.has(path);
-        if(j.row.hidden || !path || (!shared && j.member.value===''))continue;
-        const m=family.members[Number(j.member.value)];
+        if(!path || (!shared && job.member.value==='')){
+          job.status.textContent=path?'待选所属专利':'待选目录';
+          continue;
+        }
+        const m=family.members[Number(job.member.value)];
         const owner=shared?{family:family.number}:{id:m.id,scope:m.scope};
-        const url='/api/files?'+qs({...owner,path,action:'upload',name:j.file.name});
-        await json(url,{method:'POST',body:j.file});
-        j.row.hidden=true;count++;
+        const url='/api/files?'+qs({...owner,path,action:'upload',name:job.name});
+        try{
+          await json(url,{method:'POST',body:job.file});
+          job.done=true;
+          job.status.textContent='已归档';
+          count++;
+        }catch(error){
+          job.conflict=error.status===409;
+          job.status.textContent=job.conflict?'同名，已跳过':error.message;
+          job.rename.hidden=!job.conflict;
+        }
       }
-      const remaining=jobs.filter(job=>!job.row.hidden).length;
-      const pending=remaining?' 还有 '+remaining+' 个文件未归档，请补选目录或所属专利。':'';
-      el('archiveStatus').textContent='本次已归档 '+count+' 个文件。'+pending;
-      if(count && section!=='members')await renderFamilySection(family,section);
-    }catch(error){el('archiveStatus').textContent='已归档 '+count+' 个。'+error.message;}
-    finally{
+      const saved=jobs.filter(job=>job.done).length;
+      el('archiveStatus').textContent='已归档 '+saved+' 份，未归档 '+(jobs.length-saved)+' 份。';
+      if(count && section!=='members')await renderFamilySection(family,section).catch(message);
+    }finally{
       el('dismiss').disabled=el('chooseArchiveFiles').disabled=false;
-      el('store').disabled=jobs.every(job=>job.row.hidden);
+      for(const job of jobs){
+        job.category.disabled=job.done;
+        job.member.disabled=job.done || job.member.hidden;
+        job.rename.disabled=false;
+      }
+      el('store').disabled=jobs.every(job=>job.done || job.conflict);
     }
   };
 };

@@ -8,9 +8,9 @@
 <section id="familyContent" hidden></section></main>
 <dialog id="editor"><form id="form"><h2 id="formTitle"></h2><div id="fields"></div><p role="alert" id="error"></p><footer><button type="button" id="cancel">取消</button><button class="primary">保存</button></footer></form></dialog>
 <dialog id="archiveDialog" class="wide" aria-labelledby="archiveTitle"><h2 id="archiveTitle">归档家族文件</h2><p id="archiveFamily"></p>
-<p>根据文件名预填的目录和所属专利请逐项核对。目标尚未选齐的文件会跳过，可补选后继续归档。</p>
+<p>选文件后核对目录和所属专利，再点「保存归档」。同名文件会跳过，可在对应行改名后重试。</p>
 <details class="archive-guide" open><summary>如何批量归档</summary>
 <ol><li>在当前家族页选取本家族的文件。压缩包先解压，文件可一次多选。</li>
 <li>前案、定稿和审查资料需选所属专利。公开版、授权版 PDF 及年费表格或凭证归到当前家族。</li>
-<li>文件名尽量包含申请号或公开号，便于匹配。同一目录已有同名文件时，请调整待导入文件名。</li></ol></details><div id="assignments"></div><p id="archiveStatus" role="status"></p><footer><input id="batch" type="file" multiple hidden><button id="chooseArchiveFiles">选择文件</button><button id="dismiss">关闭</button><button class="primary" id="store" disabled>保存归档</button></footer></dialog>
+<li>文件名含申请号或公开号时，会尝试匹配所属专利。</li></ol></details><div id="assignments"></div><p id="archiveStatus" role="status"></p><footer><input id="batch" type="file" multiple hidden><button id="chooseArchiveFiles">选择文件</button><button id="dismiss">关闭</button><button class="primary" id="store" disabled>保存归档</button></footer></dialog>
 <script src="/dossier-common.js"></script><script src="/family-sections.js"></script><script src="/excel-import.js"></script><script src="/library.js"></script></body></html>

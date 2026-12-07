@@ -157,6 +157,24 @@ def family_members(conn, number=None):
         WHERE (? IS NULL OR family=?) ORDER BY filed,number""", (number, number))]
 
 
+def family_catalog(conn):
+    families = {}
+    for member in family_members(conn):
+        key = member['family']
+        family = families.setdefault(key,dict(number=key,name=member['familyName'] or member['title'],
+                                              filed='',inventors='',tags='',members=[]))
+        family['members'].append(member)
+        if not family['filed']:
+            family['filed'] = member['filed']
+        names = list(dict.fromkeys((family['inventors']+' '+(member['inventors'] or '')).split()))
+        family['inventors'] = ' '.join(names)
+    for row in conn.execute('SELECT * FROM family_profiles'):
+        family = families.setdefault(row['number'],{'members':[]})
+        for key in row.keys():
+            family[key] = row[key] or family.get(key,'')
+    return sorted(families.values(),key=lambda f:(f['filed'],f['number']),reverse=True)
+
+
 def family_exists(conn, number):
     return bool(conn.execute('SELECT 1 FROM family_profiles WHERE number=?', (number,)).fetchone()
                 or family_members(conn, number))

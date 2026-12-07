@@ -8,3 +8,7 @@ dialog.excel-import{width:min(620px,calc(100vw - 2rem));max-height:85vh;padding:
 .excel-import .import-update-note{background:#fdf5e8;color:#794a0f;padding:8px 10px;border-radius:5px}
 .excel-import-status{min-height:1.4em;margin:8px 0;color:#175846}
 .excel-import .dialog-actions{display:flex;justify-content:flex-end;gap:8px}
+.excel-import details{margin:8px 0}
+.excel-import summary{cursor:pointer;font-weight:600}
+.excel-import-details ul{max-height:10rem;overflow:auto;padding-left:1.4em;overflow-wrap:anywhere}
+.excel-import-details li div{color:var(--muted,#555)}

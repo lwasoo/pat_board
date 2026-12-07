@@ -44,22 +44,63 @@ async function renderFamilySection(family,section){
 }
 
 async function showFamilyFees(family,target){
-  const {fees}=await json('/api/fees?'+qs({family:family.number}));
+  const feesURL='/api/fees?'+qs({family:family.number});
+  let {fees}=await json(feesURL);
+  const members=family.members.filter(member=>member.scope==='ledger');
   const bar=familyElement('div','','heading family-section-heading');
   const actions=familyElement('div','','actions');
   const filter=familyElement('select');
   filter.setAttribute('aria-label','费用范围');
   filter.add(new Option('年费','annual'));
   filter.add(new Option('全部费用','all'));
-  actions.append(filter,familyLink('管理缴费','/index.html?'+qs({view:'fees',family:family.number}),'btn'));
+  const add=familyElement('button','新增年费','primary');
+  add.disabled=!members.length;
+  add.onclick=()=>editFee();
+  actions.append(filter,add);
   bar.append(familyElement('h2','家族年费表'),actions);
   const scroller=familyElement('div','','tablebox'),table=familyElement('table');
   scroller.append(table);target.append(bar,scroller);
-  const columns=['成员申请号','国家/地区','费用类型','到期日','金额','状态','缴费日','备注'];
+  if(!members.length)target.append(familyElement('p','先在「成员专利」添加专利，再登记年费。','muted'));
+  const columns=['成员申请号','国家/地区','费用类型','到期日','金额','状态','缴费日','备注','操作'];
   const head=table.createTHead().insertRow();
   for(const name of columns)head.append(familyElement('th',name));
   const body=table.createTBody();
-  const regions=new Map(family.members.filter(m=>m.scope==='ledger').map(m=>[m.id,m.region]));
+  const regions=new Map(members.map(m=>[m.id,m.region]));
+  function editFee(fee){
+    const selected=fee?.patentId ?? (members.length===1?members[0].id:'');
+    const memberOptions=[['','选择成员专利'],...members.map(m=>[m.id,m.number+' · '+m.title])];
+    const asOptions=values=>[...new Set(values.filter(Boolean))].map(value=>[value,value]);
+    const currencies=asOptions(['CNY','USD','EUR','INR','JPY',fee?.currency]);
+    const statuses=asOptions(['待缴费','已缴费','费用记录','已逾期','无需缴费',fee?.status]);
+    const currencyFor=patentId=>({'美国':'USD','欧洲':'EUR','印度':'INR','日本':'JPY'})[regions.get(Number(patentId))]||'CNY';
+    editForm(fee?'编辑缴费':'新增年费',[
+      ['patentId','关联专利',selected,memberOptions,true],
+      ['feeType','费用类型',fee?.feeType??'年费','text',true],
+      ['status','状态',fee?.status??'待缴费',statuses,true],
+      ['dueDate','到期日',fee?.dueDate,'date'],
+      ['amount','金额',fee?.amount,'number'],
+      ['currency','币种',fee?.currency??currencyFor(selected),currencies,true],
+      ['paidDate','缴费日',fee?.paidDate,'date'],
+      ['note','备注',fee?.note],
+    ],async data=>{
+      const patentId=Number(data.patentId);
+      const payload={...data,patentId,amount:data.amount===''?null:Number(data.amount),
+        feeRegion:(fee?.patentId===patentId && fee.feeRegion)||regions.get(patentId)||'',rawValue:fee?.rawValue??''};
+      const url=fee?'/api/fees?'+qs({id:fee.id}):'/api/fees';
+      await json(url,bodyOptions(payload,fee?'PATCH':'POST'));
+      el('msg').textContent='已保存缴费记录。';
+      try{
+        ({fees}=await json(feesURL));
+        show();
+      }catch{
+        el('msg').textContent='已保存缴费记录。请刷新页面查看。';
+      }
+    });
+    const fields=el('form').elements;
+    fields.patentId.onchange=()=>{fields.currency.value=currencyFor(fields.patentId.value);};
+    function updateDueDate(){fields.dueDate.required=fields.status.value==='待缴费';}
+    fields.status.onchange=updateDueDate;updateDueDate();
+  }
   function show(){
     const current=fees.filter(f=>filter.value==='all' || /年费|维持费|续费|annual\s+fee|annuit|maintenance|renewal/i.test(f.feeType));
     const now=new Date();
@@ -78,6 +119,10 @@ async function showFamilyFees(family,target){
       for(const value of [f.feeRegion||regions.get(f.patentId),f.feeType,f.dueDate,amount,status,f.paidDate,f.note]){
         row.insertCell().textContent=value||'—';
       }
+      const edit=familyElement('button','编辑');
+      edit.setAttribute('aria-label','编辑 '+f.applicationNumber+' '+f.feeType);
+      edit.onclick=()=>editFee(f);
+      row.insertCell().append(edit);
     }
   }
   filter.onchange=show;show();
@@ -94,17 +139,16 @@ function showFamilyFiles(family,folder,items,target){
   input.onchange=async()=>{
     const files=[...input.files];input.value='';upload.disabled=true;
     let count=0;
-    try{
-      for(const f of files){
+    const failures=[];
+    for(const f of files){
+      try{
         await json(familyFilesURL({family:family.number},folder,{name:f.name,action:'upload'}),{method:'POST',body:f});
         count++;
-      }
-      if(count)el('msg').textContent='已上传 '+count+' 份文件。';
-    }catch(error){message(error);}
-    finally{
-      upload.disabled=false;
-      if(count)await renderFamilySection(family,section).catch(message);
+      }catch(error){failures.push(f.name+'：'+error.message);}
     }
+    upload.disabled=false;
+    if(count)await renderFamilySection(family,section).catch(message);
+    el('msg').textContent='已上传 '+count+' 份文件。'+failures.join(' · ');
   };
   bar.append(familyElement('h2',receipts?'年费资料':folder),upload,input);
   target.replaceChildren(bar);

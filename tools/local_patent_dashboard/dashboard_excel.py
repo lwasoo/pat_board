@@ -197,7 +197,7 @@ def build_xlsx(patents: list[dict], fees: list[dict], template=False) -> bytes:
 
 
 
-def xlsx_matrices(data: bytes) -> dict[str, list[list]]:
+def xlsx_matrices(data: bytes, row_numbers=None) -> dict[str, list[list]]:
     ns = {"m":"http://schemas.openxmlformats.org/spreadsheetml/2006/main",
           "r":"http://schemas.openxmlformats.org/officeDocument/2006/relationships",
           "p":"http://schemas.openxmlformats.org/package/2006/relationships"}
@@ -225,6 +225,8 @@ def xlsx_matrices(data: bytes) -> dict[str, list[list]]:
         rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
         relation = {node.attrib["Id"]: node.attrib["Target"] for node in rels.findall("p:Relationship", ns)}
         for sheet in workbook.findall("m:sheets/m:sheet", ns):
+            name = sheet.attrib.get("name", "")
+            numbers = []
             target = relation[sheet.attrib["{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"]]
             sheet_path = target.lstrip("/") if target.startswith("/") else target if target.startswith("xl/") else "xl/" + target
             root = ET.fromstring(z.read(sheet_path)); matrix = []
@@ -249,12 +251,15 @@ def xlsx_matrices(data: bytes) -> dict[str, list[list]]:
                     values[index - 1] = value
                 if values:
                     matrix.append([values.get(i, "") for i in range(max(values) + 1)])
-            result[sheet.attrib.get("name", "")] = matrix
+                    numbers.append(int(xml_row.get("r") or len(matrix)))
+            result[name] = matrix
+            if row_numbers is not None:
+                row_numbers[name] = numbers
     return result
 
 
 
-def parse_standard_patents(matrix: list[list]) -> list[dict]:
+def parse_standard_patents(matrix: list[list], locations=()) -> list[dict]:
     if not matrix: return []
     headers = [clean_text(value).replace("／", "/") for value in matrix[0]]
     aliases = {name: key for name, key in PATENT_COLUMNS}
@@ -265,22 +270,28 @@ def parse_standard_patents(matrix: list[list]) -> list[dict]:
                     "CN/US权项/独权":"claimSummary"})
     date_keys = {"applicationDate", "publicationDate", "grantDate", "expirationDate"}
     rows = []
-    for values in matrix[1:]:
+    for index_in_sheet, values in enumerate(matrix[1:], 1):
         row = {}
         for index, header in enumerate(headers):
             key = aliases.get(header)
             if not key: continue
             value = values[index] if index < len(values) else ""
             row[key] = excel_date(value) if key in date_keys else clean_text(value)
+            if key in date_keys and clean_text(value) not in ('', '/') and not row[key]:
+                row['issue'] = f'{header}格式不正确，请用 YYYY-MM-DD'
+        if row.get('applicationNumber', '').startswith('示例（导入时自动忽略）'):
+            continue
         if row.get("claimSummary"):
             row["claimCount"], row["independentClaimCount"] = parse_claims(row.pop("claimSummary"))
-        if row.get("applicationNumber") or row.get("title"):
+        if any(row.values()):
+            if locations:
+                row["location"] = locations[index_in_sheet]
             rows.append(row)
     return rows
 
 
 
-def parse_family_patents(matrix: list[list]) -> list[dict]:
+def parse_family_patents(matrix: list[list], locations=()) -> list[dict]:
     if not matrix: return []
     headers = [clean_text(value).replace("\n", "").replace("／", "/") for value in matrix[0]]
     def col(name, default=-1):
@@ -290,7 +301,7 @@ def parse_family_patents(matrix: list[list]) -> list[dict]:
         "CN状态/授权日", "CN到期日", "授权号/公开号", "EP", "IN", "CN")}
     value_at = lambda values, index: values[index] if 0 <= index < len(values) else ""
     rows = []; current_family = ""; current_family_name = ""; current_inventors = ""; current_owner = ""; current_agent = ""
-    for values in matrix[1:]:
+    for index_in_sheet, values in enumerate(matrix[1:], 1):
         raw_family = simple_identifier(value_at(values, positions["专利家族"]))
         raw_title = clean_text(value_at(values, positions["名称"]))
         if raw_family:
@@ -306,11 +317,13 @@ def parse_family_patents(matrix: list[list]) -> list[dict]:
         if owner_value not in {"", "/"}: current_owner = owner_value
         if agent_value not in {"", "/"}: current_agent = agent_value
         number_lines = split_lines(value_at(values, positions["申请号"]))
+        location = locations[index_in_sheet] if locations else ""
         if not number_lines or not looks_like_application_number(number_lines[0]):
+            if location and (raw_title or number_lines):
+                rows.append({"location": location, "title": raw_title, "issue": "缺少有效的申请号"})
             continue
         application_number = number_lines[0]
         title = raw_title or current_family_name
-        if not title: continue
         date_lines = split_lines(value_at(values, positions["申请日"]))
         dates = [excel_date(value) for value in date_lines]
         dates = [value for value in dates if value]
@@ -337,28 +350,30 @@ def parse_family_patents(matrix: list[list]) -> list[dict]:
             if extra and extra != "/": notes.append(extra)
         rows.append({
             "applicationNumber": application_number, "title": title,
-            "countryRegion": infer_country(application_number),
-            "patentType": normalize_patent_type("", publication_number or application_number),
+            "patentType": normalize_patent_type("", publication_number) if publication_number else None,
             "applicationDate": dates[0] if dates else "", "publicationDate": dates[1] if len(dates) > 1 else "",
             "publicationNumber": publication_number, "grantDate": grant_date,
             "expirationDate": excel_date(value_at(values, positions["CN到期日"])),
-            "legalStatus": normalize_legal_status(cn_status, foreign_status, status_or_grant, "授权" if grant_date else ""),
-            "familyNumber": current_family or application_number,
-            "familyName": current_family_name or title, "inventors": current_inventors,
+            "legalStatus": normalize_legal_status(cn_status, foreign_status, status_or_grant, "授权" if grant_date else "")
+            if cn_status or foreign_status or grant_date or clean_text(status_or_grant) not in ('', '/') else None,
+            "familyNumber": current_family,
+            "familyName": current_family_name, "inventors": current_inventors,
             "owner": current_owner, "agentReference": current_agent,
             "claimCount": claim_count, "independentClaimCount": independent_count,
             "cnDraftStatus": cn_status, "foreignDraftStatus": foreign_status,
             "relatedNumbers": "\n".join(related), "caseNotes": "\n".join(notes),
         })
+        if location:
+            rows[-1]["location"] = location
     return rows
 
 
 
-def enrich_from_fee_matrix(rows: list[dict], matrix: list[list]) -> None:
+def enrich_from_fee_matrix(rows: list[dict], matrix: list[list], locations=()) -> None:
     if not matrix: return
     by_number = {clean_text(row.get("applicationNumber")): row for row in rows}
     headers = [clean_text(value).replace("\n", "") for value in matrix[0]]
-    for values in matrix[1:]:
+    for index_in_sheet, values in enumerate(matrix[1:], 1):
         application_lines = split_lines(values[3] if len(values) > 3 else "")
         if not application_lines or not looks_like_application_number(application_lines[0]): continue
         number = application_lines[0]
@@ -367,12 +382,11 @@ def enrich_from_fee_matrix(rows: list[dict], matrix: list[list]) -> None:
             title = clean_text(values[2] if len(values) > 2 else "")
             if not title: continue
             dates = [excel_date(value) for value in split_lines(values[4] if len(values) > 4 else "")]
-            row = {"applicationNumber": number, "title": title, "countryRegion": infer_country(number),
-                   "patentType": normalize_patent_type(values[5] if len(values) > 5 else "", number),
+            row = {"applicationNumber": number, "title": title,
                    "applicationDate": next((value for value in dates if value), ""),
-                   "legalStatus": normalize_legal_status(values[6] if len(values) > 6 else ""),
-                   "familyNumber": simple_identifier(values[1] if len(values) > 1 else "") or number,
-                   "familyName": title}
+                   "familyNumber": simple_identifier(values[1] if len(values) > 1 else "")}
+            if locations:
+                row["location"] = locations[index_in_sheet]
             rows.append(row); by_number[number] = row
         row["pageCount"] = row.get("pageCount") or optional_int(values[7] if len(values) > 7 else "")
         row["claimCount"] = row.get("claimCount") or optional_int(values[8] if len(values) > 8 else "")
@@ -412,7 +426,7 @@ def fee_currency(region: str, header: str) -> str:
 
 
 
-def parse_legacy_fees(matrix: list[list]) -> list[dict]:
+def parse_legacy_fees(matrix: list[list], locations=()) -> list[dict]:
     if not matrix: return []
     headers = [clean_text(value) for value in matrix[0]]
     sections = [(9, 32, "中国"), (36, 60, "美国"), (62, 77, "欧洲"), (79, 87, "印度")]
@@ -446,11 +460,13 @@ def parse_legacy_fees(matrix: list[list]) -> list[dict]:
                     "note": f"原费用表 {column_name(index + 1)} 列导入",
                     "sourceKey": f"legacy:{application_number}:{row_index}:{column_name(index + 1)}",
                 })
+                if locations:
+                    fees[-1]["location"] = locations[row_index - 1]
     return fees
 
 
 
-def parse_standard_fees(matrix: list[list]) -> list[dict]:
+def parse_standard_fees(matrix: list[list], locations=()) -> list[dict]:
     if not matrix: return []
     headers = [clean_text(value) for value in matrix[0]]
     mapping = {name: key for name, key in FEE_COLUMNS}
@@ -467,7 +483,11 @@ def parse_standard_fees(matrix: list[list]) -> list[dict]:
         if row.get("applicationNumber") and row.get("feeType"):
             row["sourceKey"] = f"ledger:{row['applicationNumber']}:{row_index}"
             row.setdefault("status", "待缴费" if row.get("dueDate") else "费用记录")
-            rows.append(row)
+        elif not locations or not any(value not in (None, "") for value in row.values()):
+            continue
+        if locations:
+            row["location"] = locations[row_index - 1]
+        rows.append(row)
     return rows
 
 
@@ -491,7 +511,7 @@ def parse_fee_detail_entries(value, region: str) -> list[tuple[str, float | None
 
 
 
-def parse_summary_fees(matrix: list[list]) -> list[dict]:
+def parse_summary_fees(matrix: list[list], locations=()) -> list[dict]:
     if not matrix:
         return []
     headers = [clean_text(value) for value in matrix[0]]
@@ -503,8 +523,9 @@ def parse_summary_fees(matrix: list[list]) -> list[dict]:
             index = indexes.get(name)
             return values[index] if index is not None and index < len(values) else ""
         number = clean_text(value("关联申请号"))
-        if not number or number.startswith("示例"):
+        if number.startswith("示例") or (not number and not locations):
             continue
+        first_fee = len(rows)
         title = clean_text(value("专利名称"))
         for column, region in region_columns.items():
             for item_index, (fee_type, amount, raw, currency) in enumerate(parse_fee_detail_entries(value(column), region), 1):
@@ -527,28 +548,35 @@ def parse_summary_fees(matrix: list[list]) -> list[dict]:
                 "paidDate": excel_date(value("实际缴费日")), "note": clean_text(value("备注")),
                 "sourceKey": f"summarydue:{number}:{row_index}",
             })
+        if locations:
+            for fee in rows[first_fee:]:
+                fee["location"] = locations[row_index - 1]
     return rows
 
 
 
-def parse_import_xlsx(data: bytes) -> tuple[list[dict], list[dict]]:
-    sheets = xlsx_matrices(data)
-    if "专利台账" in sheets:
-        rows = parse_standard_patents(sheets["专利台账"])
-    elif "专利家族" in sheets:
-        rows = parse_family_patents(sheets["专利家族"])
-    else:
-        rows = parse_standard_patents(next(iter(sheets.values()), []))
-    enrich_from_fee_matrix(rows, sheets.get("费用", []))
+def parse_import_xlsx(data: bytes, *, track_rows=False) -> tuple[list[dict], list[dict]]:
+    row_numbers = {}
+    sheets = xlsx_matrices(data, row_numbers if track_rows else None)
+    locations = {name: [f"{name} · 第 {n} 行" for n in numbers] for name, numbers in row_numbers.items()}
+    sheet = next((name for name in ("专利台账", "专利家族") if name in sheets), next(iter(sheets), ""))
+    parser = parse_family_patents if sheet == "专利家族" else parse_standard_patents
+    rows = parser(sheets.get(sheet, []), locations.get(sheet, ()))
+    enrich_from_fee_matrix(rows, sheets.get("费用", []), locations.get("费用", ()))
     unique = {}
+    skipped = []
     for row in rows:
         number = clean_text(row.get("applicationNumber"))
-        if number: unique[number] = {**unique.get(number, {}), **row}
-    fee_rows = parse_summary_fees(sheets.get("费用汇总", []))
-    fee_rows.extend(parse_standard_fees(sheets.get("缴费台账", [])))
+        if number and not row.get('issue'):
+            nonempty = {key: value for key, value in row.items() if value not in (None, "", "/")}
+            unique[number] = {**unique.get(number, {}), **nonempty}
+        elif track_rows:
+            skipped.append(row)
+    fee_rows = parse_summary_fees(sheets.get("费用汇总", []), locations.get("费用汇总", ()))
+    fee_rows.extend(parse_standard_fees(sheets.get("缴费台账", []), locations.get("缴费台账", ())))
     if "费用" in sheets:
-        fee_rows.extend(parse_legacy_fees(sheets["费用"]))
-    return list(unique.values()), fee_rows
+        fee_rows.extend(parse_legacy_fees(sheets["费用"], locations.get("费用", ())))
+    return [*unique.values(), *skipped], fee_rows
 
 
 

@@ -137,6 +137,7 @@ async function attachments(ticket){
 }
 async function render(){
   const ticket=++generation;
+  saveWordPosition(wordView);
   wordView?.drawing?.observer.disconnect();
   wordView=null;
   document.querySelector('.panel').classList.remove('drawing-panel');
